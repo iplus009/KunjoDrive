@@ -64,6 +64,11 @@ android {
             )
         }
     } else {
+        sourceSets {
+            getByName("main") {
+                jniLibs.setSrcDirs(emptyList<Any>())
+            }
+        }
         externalNativeBuild {
             cmake {
                 path = file("src/main/cpp/CMakeLists.txt")
