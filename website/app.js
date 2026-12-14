@@ -17,7 +17,6 @@
     android: { label: "Android", pick: /-arm64-v8a-release\.apk$/i, fallback: /\.apk$/i, family: /\.apk$/i },
     windows: { label: "Windows", pick: /\.msi$/i, family: /\.msi$/i },
     linux: { label: "Linux", pick: /-x86_64\.AppImage$/i, fallback: /_amd64\.deb$/i, family: /\.(AppImage|deb)$/i },
-    macos: { label: "macOS", pick: /\.dmg$/i, family: /\.dmg$/i },
   };
 
   const ANDROID_VARIANTS = [

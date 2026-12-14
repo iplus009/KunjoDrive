@@ -152,36 +152,10 @@ jobs:
           path: desktop/build/appimage/*.AppImage
           if-no-files-found: error
 
-  macos:
-    name: macOS
-    runs-on: macos-latest
-    continue-on-error: true
-    env:
-      KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
-      KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - uses: gradle/actions/setup-gradle@v5
-
-      - name: Package .dmg
-        run: ./gradlew :desktop:packageDmg
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-release
-          path: desktop/build/compose/binaries/main/dmg/*.dmg
-          if-no-files-found: error
-
   publish:
     name: Publish release
     if: startsWith(github.ref, 'refs/tags/') && always() && needs.android.result == 'success' && needs.windows.result == 'success'
-    needs: [android, windows, linux, appimage, macos]
+    needs: [android, windows, linux, appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -199,9 +173,6 @@ jobs:
           if ! ls artifacts/*.AppImage >/dev/null 2>&1; then
             echo "::warning title=No AppImage artifact::AppImage packaging produced no .AppImage, so this release has no AppImage."
           fi
-          if ! ls artifacts/*.dmg >/dev/null 2>&1; then
-            echo "::warning title=No macOS artifact::macOS packaging produced no .dmg, so this release has no .dmg."
-          fi
 
       - uses: softprops/action-gh-release@v3
         with:
@@ -212,4 +183,3 @@ jobs:
             artifacts/*.msi
             artifacts/*.deb
             artifacts/*.AppImage
-            artifacts/*.dmg
