@@ -8,9 +8,9 @@
 # incrementing by 1 per release regardless of the versionName scheme.
 # APK is named automatically: KunjoDrive-v<appVersion>-<abi>-<buildType>.apk
 #noinspection UnusedVersionCatalogEntry
-appVersion = "2.0.2"
+appVersion = "2.0.3"
 #noinspection UnusedVersionCatalogEntry
-appVersionCode = "100"
+appVersionCode = "101"
 agp = "9.4.1"
 kotlin = "2.4.20"
 ksp = "2.3.11"
