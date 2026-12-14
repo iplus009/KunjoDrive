@@ -16,18 +16,16 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy
+  build:
+    name: Build
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,15 +60,23 @@ jobs:
             sed -i -E "s/(\"softwareVersion\": \")[^\"]*/\1${VERSION#v}/" website/index.html
           fi
 
-      - id: configure
+      - name: Setup Pages
+        id: configure
         uses: actions/configure-pages@v6
-        continue-on-error: true
 
-      - if: steps.configure.outcome == 'success'
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: website
 
-      - id: deployment
-        if: steps.configure.outcome == 'success'
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
         uses: actions/deploy-pages@v5
