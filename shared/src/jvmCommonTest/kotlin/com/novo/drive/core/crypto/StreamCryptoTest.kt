@@ -74,6 +74,12 @@ class StreamCryptoTest {
     }
 
     @Test
+    fun `empty bytes round trip`() {
+        val sealed = crypto.encryptBytes(key, ByteArray(0))
+        assertArrayEquals(ByteArray(0), crypto.decryptBytes(key, sealed))
+    }
+
+    @Test
     fun `dropping trailing chunks is detected`() {
         val data = Random(7).nextBytes(3 * StreamCrypto.CHUNK_SIZE)
         val encrypted = ByteArrayOutputStream()

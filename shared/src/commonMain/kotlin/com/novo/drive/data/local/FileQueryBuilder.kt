@@ -1,7 +1,6 @@
 package com.novo.drive.data.local
 
 import androidx.room.RoomRawQuery
-import com.novo.drive.data.local.FileQueryBuilder.build
 import com.novo.drive.domain.model.FileQuerySpec
 import com.novo.drive.domain.model.FileSortField
 import com.novo.drive.domain.model.SortDirection
@@ -98,12 +97,12 @@ object FileQueryBuilder {
             trees += folderTree("covering_folders", column)
             where.append(notUnder("covering_folders"))
         }
-        if (!spec.showHidden) {
+        if (!spec.showHidden && !spec.hiddenOnly) {
             where.append(" AND isHidden = 0")
             trees += folderTree("hidden_folders", "isHidden")
             where.append(notUnder("hidden_folders"))
         }
-        if (!spec.showArchived) {
+        if (!spec.showArchived && !spec.archivedOnly) {
             where.append(" AND isArchived = 0")
             trees += folderTree("archived_folders", "isArchived")
             where.append(notUnder("archived_folders"))

@@ -1,16 +1,22 @@
 package com.novo.drive.data.repository
 
+import com.novo.drive.core.common.SafeLog
 import com.novo.drive.core.common.bi
 import com.novo.drive.core.crypto.ZeroKnowledgeVault
-import com.novo.drive.core.network.AdminAlertBotClient
+import com.novo.drive.core.network.FamilyMemberPolicy
 import com.novo.drive.core.network.GeoAnalyticsClient
+import com.novo.drive.core.network.GeoLocation
 import com.novo.drive.core.network.KunjoUserDto
 import com.novo.drive.core.network.Secrets
+import com.novo.drive.core.network.SupabaseLookupResult
 import com.novo.drive.core.network.SupabaseRegisterOutcome
 import com.novo.drive.core.network.SupabaseRestClient
 import com.novo.drive.core.network.UserCountSummary
+import com.novo.drive.core.telegram.TelegramClient
 import com.novo.drive.domain.model.AppLanguage
 import com.novo.drive.domain.repository.SettingsRepository
+import java.security.MessageDigest
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -25,8 +31,15 @@ sealed interface KunjoAuthResult {
     data class Error(val message: String) : KunjoAuthResult
 }
 
+sealed interface KunjoRestoreResult {
+    data class Restored(val result: KunjoAuthResult.Success) : KunjoRestoreResult
+    data object NotFound : KunjoRestoreResult
+    data class Error(val message: String) : KunjoRestoreResult
+}
+
 class KunjoAuthRepository(
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val telegramClient: TelegramClient? = null
 ) {
 
     private suspend fun currentLang(): AppLanguage =
@@ -60,11 +73,216 @@ class KunjoAuthRepository(
         is SupabaseRegisterOutcome.Success -> ""
     }
 
+    private fun isOwnedByCurrentUser(
+        existing: KunjoUserDto,
+        currentLocalUser: String,
+        telegramUserId: Long?,
+        storageChannelId: Long?
+    ): Boolean {
+        val linkedTgId = existing.telegram_user_id?.takeIf { it > 0L }
+        if (linkedTgId != null) {
+            return telegramUserId != null && telegramUserId > 0L && linkedTgId == telegramUserId
+        }
+        // Password-protected accounts without a Telegram link cannot be reclaimed passwordlessly.
+        if (existing.auth_hash.isNotBlank()) return false
+        val cleanExisting = existing.username.trim().lowercase().removePrefix("@")
+        val cleanLocal = currentLocalUser.trim().lowercase().removePrefix("@")
+        if (cleanLocal.isNotBlank() && cleanExisting == cleanLocal) return true
+        // Legacy migrated row without telegram_user_id yet: allow reclaim only on exact channel match
+        return storageChannelId != null &&
+            storageChannelId != 0L &&
+            existing.primary_channel_id == storageChannelId
+    }
+
+    private fun hashesEqual(a: String, b: String): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        return MessageDigest.isEqual(
+            a.toByteArray(Charsets.UTF_8),
+            b.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    private suspend fun finalizeUsernameAuth(
+        cleanUser: String,
+        existing: KunjoUserDto?,
+        storageChannelId: Long?,
+        telegramUserId: Long?,
+        telegramUsername: String?,
+        linkTelegram: suspend (String, Long, String?) -> Boolean
+    ): KunjoAuthResult.Success {
+        if (telegramUserId != null && telegramUserId > 0L) {
+            if (
+                existing == null ||
+                existing.telegram_user_id == null ||
+                existing.telegram_user_id == 0L ||
+                !telegramUsername.isNullOrBlank()
+            ) {
+                val linked = linkTelegram(cleanUser, telegramUserId, telegramUsername)
+                if (!linked) {
+                    SafeLog.w("KunjoAuthRepository", "Could not persist Telegram link for @$cleanUser")
+                }
+            }
+        }
+
+        val resolvedAccountType = existing?.account_type?.ifBlank { "MAIN" } ?: "MAIN"
+        var streamLimitMb = 0
+        var canUpload = resolvedAccountType.equals("MAIN", ignoreCase = true)
+        if (resolvedAccountType.equals("SUB", ignoreCase = true)) {
+            streamLimitMb = 500
+            canUpload = false
+            val policyKey = existing?.id?.takeIf { it.isNotBlank() } ?: cleanUser
+            SupabaseRestClient.getSubAccountPolicy(policyKey)?.let { policy ->
+                streamLimitMb = policy.max_stream_size_mb
+                canUpload = policy.can_upload
+            }
+        }
+        settingsRepository.update { prefs ->
+            prefs.copy(
+                kunjoUsername = cleanUser,
+                kunjoAccountType = resolvedAccountType,
+                kunjoAuthHash = existing?.auth_hash.orEmpty(),
+                kunjoMaxStreamSizeMb = streamLimitMb,
+                kunjoCanUpload = canUpload,
+                storageChatId = storageChannelId ?: existing?.primary_channel_id ?: prefs.storageChatId
+            )
+        }
+
+        return KunjoAuthResult.Success(cleanUser, resolvedAccountType, null)
+    }
+
+    suspend fun restoreExistingAccount(
+        telegramUserId: Long?,
+        storageChannelId: Long? = null,
+        telegramUsername: String? = null
+    ): KunjoAuthResult? = (restoreExistingAccountDetailed(
+        telegramUserId = telegramUserId,
+        storageChannelId = storageChannelId,
+        telegramUsername = telegramUsername
+    ) as? KunjoRestoreResult.Restored)?.result
+
+    suspend fun restoreExistingAccountDetailed(
+        telegramUserId: Long?,
+        storageChannelId: Long? = null,
+        telegramUsername: String? = null
+    ): KunjoRestoreResult = restoreExistingAccountDetailedWith(
+        telegramUserId = telegramUserId,
+        storageChannelId = storageChannelId,
+        telegramUsername = telegramUsername,
+        fetchByTelegramUserId = SupabaseRestClient::getUserByTelegramUserIdDetailed,
+        fetchByPrimaryChannelId = SupabaseRestClient::getUserByPrimaryChannelIdDetailed,
+        linkTelegram = SupabaseRestClient::linkTelegramUserId
+    )
+
+    internal suspend fun restoreExistingAccountWith(
+        telegramUserId: Long?,
+        storageChannelId: Long? = null,
+        telegramUsername: String? = null,
+        fetchByTelegramUserId: suspend (Long) -> KunjoUserDto?,
+        fetchByPrimaryChannelId: suspend (Long) -> KunjoUserDto?,
+        linkTelegram: suspend (String, Long, String?) -> Boolean
+    ): KunjoAuthResult? {
+        val detailed = restoreExistingAccountDetailedWith(
+            telegramUserId = telegramUserId,
+            storageChannelId = storageChannelId,
+            telegramUsername = telegramUsername,
+            fetchByTelegramUserId = { id ->
+                fetchByTelegramUserId(id)?.let { SupabaseLookupResult.Found(it) }
+                    ?: SupabaseLookupResult.NotFound
+            },
+            fetchByPrimaryChannelId = { ch ->
+                fetchByPrimaryChannelId(ch)?.let { SupabaseLookupResult.Found(it) }
+                    ?: SupabaseLookupResult.NotFound
+            },
+            linkTelegram = linkTelegram
+        )
+        return (detailed as? KunjoRestoreResult.Restored)?.result
+    }
+
+    internal suspend fun restoreExistingAccountDetailedWith(
+        telegramUserId: Long?,
+        storageChannelId: Long? = null,
+        telegramUsername: String? = null,
+        fetchByTelegramUserId: suspend (Long) -> SupabaseLookupResult<KunjoUserDto>,
+        fetchByPrimaryChannelId: suspend (Long) -> SupabaseLookupResult<KunjoUserDto>,
+        linkTelegram: suspend (String, Long, String?) -> Boolean
+    ): KunjoRestoreResult = withContext(Dispatchers.IO) {
+        val lang = currentLang()
+        val tgLookup = if (telegramUserId != null && telegramUserId > 0L) {
+            fetchByTelegramUserId(telegramUserId)
+        } else {
+            SupabaseLookupResult.NotFound
+        }
+        val byTelegram = when (tgLookup) {
+            is SupabaseLookupResult.Found -> tgLookup.value
+            is SupabaseLookupResult.Error -> return@withContext KunjoRestoreResult.Error(
+                bi(
+                    "Could not verify existing account (${tgLookup.message}). Check your internet and tap Continue to retry.",
+                    "পূর্বের অ্যাকাউন্ট যাচাই করা যায়নি (${tgLookup.message})। ইন্টারনেট চেক করে আবার চেষ্টা করুন।",
+                    lang
+                )
+            )
+            SupabaseLookupResult.NotFound -> null
+        }
+        val byChannel = if (byTelegram == null && storageChannelId != null && storageChannelId != 0L) {
+            when (val chLookup = fetchByPrimaryChannelId(storageChannelId)) {
+                is SupabaseLookupResult.Found -> chLookup.value.takeIf { candidate ->
+                    val linkedId = candidate.telegram_user_id?.takeIf { it > 0L }
+                    val matchesTg = linkedId == null ||
+                        (telegramUserId != null && telegramUserId > 0L && linkedId == telegramUserId)
+                    matchesTg && (candidate.auth_hash.isBlank() || linkedId != null)
+                }
+                is SupabaseLookupResult.Error -> return@withContext KunjoRestoreResult.Error(
+                    bi(
+                        "Could not check existing account (${chLookup.message}). Check your internet and tap Continue to retry.",
+                        "পূর্বের অ্যাকাউন্ট পরীক্ষা করা যায়নি (${chLookup.message})। ইন্টারনেট চেক করে আবার চেষ্টা করুন।",
+                        lang
+                    )
+                )
+                SupabaseLookupResult.NotFound -> null
+            }
+        } else {
+            null
+        }
+        val matched = byTelegram ?: byChannel ?: return@withContext KunjoRestoreResult.NotFound
+        val cleanUser = matched.username.trim().lowercase().removePrefix("@")
+        if (cleanUser.isBlank()) return@withContext KunjoRestoreResult.NotFound
+
+        val restored = finalizeUsernameAuth(
+            cleanUser = cleanUser,
+            existing = matched,
+            storageChannelId = storageChannelId,
+            telegramUserId = telegramUserId,
+            telegramUsername = telegramUsername,
+            linkTelegram = linkTelegram
+        )
+        KunjoRestoreResult.Restored(restored)
+    }
+
     suspend fun registerUsernameOnly(
         username: String,
         storageChannelId: Long? = null,
         telegramUserId: Long? = null,
         telegramUsername: String? = null
+    ): KunjoAuthResult = registerUsernameOnlyWith(
+        username = username,
+        storageChannelId = storageChannelId,
+        telegramUserId = telegramUserId,
+        telegramUsername = telegramUsername,
+        fetchByUsername = SupabaseRestClient::getUserByUsername,
+        registerUser = SupabaseRestClient::registerUserDetailed,
+        linkTelegram = SupabaseRestClient::linkTelegramUserId,
+        fetchLocation = GeoAnalyticsClient::fetchCurrentLocation
+    )
+
+    internal suspend fun registerUsernameOnlyWith(
+        username: String,
+        storageChannelId: Long? = null,
+        telegramUserId: Long? = null,
+        telegramUsername: String? = null,
+        fetchByUsername: suspend (String) -> KunjoUserDto?,
+        registerUser: suspend (KunjoUserDto) -> SupabaseRegisterOutcome,
+        linkTelegram: suspend (String, Long, String?) -> Boolean,
+        fetchLocation: suspend () -> GeoLocation
     ): KunjoAuthResult = withContext(Dispatchers.IO) {
         val lang = currentLang()
         val cleanUser = username.trim().lowercase().removePrefix("@")
@@ -83,9 +301,9 @@ class KunjoAuthRepository(
             )
         }
 
-        val existing = SupabaseRestClient.getUserByUsername(cleanUser)
+        val existing = fetchByUsername(cleanUser)
         val currentLocalUser = settingsRepository.preferences.first().kunjoUsername
-        if (existing != null && existing.username != currentLocalUser) {
+        if (existing != null && !isOwnedByCurrentUser(existing, currentLocalUser, telegramUserId, storageChannelId)) {
             return@withContext KunjoAuthResult.Error(
                 bi(
                     "This username (@$cleanUser) is already taken! Please pick another unique username.",
@@ -96,7 +314,8 @@ class KunjoAuthRepository(
         }
 
         if (existing == null) {
-            val location = GeoAnalyticsClient.fetchCurrentLocation()
+            val location = fetchLocation()
+            val validTgId = telegramUserId?.takeIf { it > 0L }
             val dto = KunjoUserDto(
                 username = cleanUser,
                 auth_hash = "",
@@ -109,34 +328,25 @@ class KunjoAuthRepository(
                 city = location.city,
                 isp = location.isp,
                 device_model = System.getProperty("os.name") ?: "Android",
-                app_version = Secrets.APP_VERSION
+                ip_address = validTgId?.let { SupabaseRestClient.encodeTelegramLinkMarker(it, telegramUsername) },
+                app_version = Secrets.APP_VERSION,
+                telegram_user_id = validTgId,
+                telegram_linked_at = validTgId?.let { System.currentTimeMillis() }
             )
-            val outcome = SupabaseRestClient.registerUserDetailed(dto)
+            val outcome = registerUser(dto)
             if (outcome !is SupabaseRegisterOutcome.Success) {
                 return@withContext KunjoAuthResult.Error(formatRegisterFailure(outcome, cleanUser, lang))
             }
         }
 
-        if (telegramUserId != null && telegramUserId != 0L) {
-            if (existing == null || existing.telegram_user_id == null || !telegramUsername.isNullOrBlank()) {
-                SupabaseRestClient.linkTelegramUserId(cleanUser, telegramUserId, telegramUsername)
-            }
-            if (existing?.dewangram_username.isNullOrBlank()) {
-                SupabaseRestClient.setDewangramUsername(cleanUser, cleanUser)
-            }
-        }
-
-        val resolvedAccountType = existing?.account_type ?: "MAIN"
-        settingsRepository.update { prefs ->
-            prefs.copy(
-                kunjoUsername = cleanUser,
-                kunjoAccountType = resolvedAccountType,
-                kunjoCanUpload = resolvedAccountType.equals("MAIN", ignoreCase = true),
-                storageChatId = storageChannelId ?: prefs.storageChatId
-            )
-        }
-
-        KunjoAuthResult.Success(cleanUser, resolvedAccountType, null)
+        finalizeUsernameAuth(
+            cleanUser = cleanUser,
+            existing = existing,
+            storageChannelId = storageChannelId,
+            telegramUserId = telegramUserId,
+            telegramUsername = telegramUsername,
+            linkTelegram = linkTelegram
+        )
     }
 
     suspend fun registerAccount(
@@ -148,6 +358,31 @@ class KunjoAuthRepository(
         storageChannelId: Long? = null,
         telegramUserId: Long? = null,
         telegramUsername: String? = null
+    ): KunjoAuthResult = registerAccountWith(
+        username = username,
+        password = password,
+        accountType = accountType,
+        parentUsername = parentUsername,
+        sessionString = sessionString,
+        storageChannelId = storageChannelId,
+        telegramUserId = telegramUserId,
+        telegramUsername = telegramUsername
+    )
+
+    internal suspend fun registerAccountWith(
+        username: String,
+        password: String,
+        accountType: String = "MAIN",
+        parentUsername: String? = null,
+        sessionString: String? = null,
+        storageChannelId: Long? = null,
+        telegramUserId: Long? = null,
+        telegramUsername: String? = null,
+        fetchByUsername: suspend (String) -> KunjoUserDto? = SupabaseRestClient::getUserByUsername,
+        registerUser: suspend (KunjoUserDto) -> SupabaseRegisterOutcome = SupabaseRestClient::registerUserDetailed,
+        linkTelegram: suspend (String, Long, String?) -> Boolean = SupabaseRestClient::linkTelegramUserId,
+        fetchSubPolicy: suspend (String) -> FamilyMemberPolicy? = SupabaseRestClient::getSubAccountPolicy,
+        fetchLocation: suspend () -> GeoLocation = GeoAnalyticsClient::fetchCurrentLocation
     ): KunjoAuthResult = withContext(Dispatchers.IO) {
         val lang = currentLang()
         val cleanUser = username.trim().lowercase().removePrefix("@")
@@ -172,7 +407,7 @@ class KunjoAuthRepository(
         }
 
         // Check uniqueness on Supabase Cloud
-        val existing = SupabaseRestClient.getUserByUsername(cleanUser)
+        val existing = fetchByUsername(cleanUser)
         if (existing != null) {
             val derivedCheck = runCatching {
                 ZeroKnowledgeVault.deriveKeys(password.toCharArray(), existing.encryption_salt.ifBlank { null })
@@ -181,22 +416,59 @@ class KunjoAuthRepository(
                     bi("Account security salt is invalid.", "অ্যাকাউন্টের নিরাপত্তা সল্ট ত্রুটিপূর্ণ।", lang)
                 )
             }
-            if (derivedCheck.authHash == existing.auth_hash) {
+            if (hashesEqual(derivedCheck.authHash, existing.auth_hash)) {
                 // Existing account credentials verified - link and log in
+                val validTgId = telegramUserId?.takeIf { it > 0L }
+                if (validTgId != null &&
+                    (existing.telegram_user_id == null || existing.telegram_user_id == 0L || !telegramUsername.isNullOrBlank())
+                ) {
+                    linkTelegram(cleanUser, validTgId, telegramUsername)
+                }
+
+                var decryptedSession: String? = null
+                if (existing.encrypted_session_blob.isNotBlank() && existing.iv_vector.isNotBlank()) {
+                    try {
+                        val plain = ZeroKnowledgeVault.decrypt(
+                            existing.encrypted_session_blob,
+                            existing.iv_vector,
+                            derivedCheck.encryptionKey
+                        )
+                        if (plain != "UNINITIALIZED") {
+                            decryptedSession = plain
+                        }
+                    } catch (_: Throwable) {
+                        // Session corrupt or tampered
+                    }
+                }
+
+                val resolvedAccountType = existing.account_type.ifBlank { "MAIN" }
+                var streamLimitMb = 0
+                var canUpload = resolvedAccountType.equals("MAIN", ignoreCase = true)
+                if (resolvedAccountType.equals("SUB", ignoreCase = true)) {
+                    streamLimitMb = 500
+                    canUpload = false
+                    val policyKey = existing.id?.takeIf { it.isNotBlank() } ?: cleanUser
+                    fetchSubPolicy(policyKey)?.let { policy ->
+                        streamLimitMb = policy.max_stream_size_mb
+                        canUpload = policy.can_upload
+                    }
+                }
+
                 settingsRepository.update { prefs ->
                     prefs.copy(
                         kunjoUsername = cleanUser,
-                        kunjoAccountType = existing.account_type,
+                        kunjoAccountType = resolvedAccountType,
                         kunjoAuthHash = derivedCheck.authHash,
-                        kunjoCanUpload = (existing.account_type.uppercase() == "MAIN"),
+                        kunjoMaxStreamSizeMb = streamLimitMb,
+                        kunjoCanUpload = canUpload,
                         storageChatId = existing.primary_channel_id ?: storageChannelId ?: prefs.storageChatId
                     )
                 }
                 derivedCheck.wipe()
                 return@withContext KunjoAuthResult.Success(
                     username = cleanUser,
-                    accountType = existing.account_type,
-                    decryptedSession = sessionString
+                    accountType = resolvedAccountType,
+                    decryptedSession = decryptedSession ?: sessionString
                 )
             } else {
                 derivedCheck.wipe()
@@ -221,11 +493,13 @@ class KunjoAuthRepository(
         }
 
         // 3. Detect Geolocation silently
-        val location = GeoAnalyticsClient.fetchCurrentLocation()
+        val location = fetchLocation()
 
         val deviceModel = System.getProperty("os.name") ?: "Android"
 
         // 4. Construct DTO
+        val validTgId = telegramUserId?.takeIf { it > 0L }
+        val normalizedAccountType = accountType.uppercase(Locale.ROOT)
         val dto = KunjoUserDto(
             username = cleanUser,
             auth_hash = derived.authHash,
@@ -233,60 +507,45 @@ class KunjoAuthRepository(
             encryption_salt = derived.saltBase64,
             iv_vector = encryptedPayload.ivBase64,
             primary_channel_id = storageChannelId,
-            account_type = accountType.uppercase(),
+            account_type = normalizedAccountType,
             country = location.country,
             city = location.city,
             isp = location.isp,
             device_model = deviceModel,
-            app_version = Secrets.APP_VERSION
+            ip_address = validTgId?.let { SupabaseRestClient.encodeTelegramLinkMarker(it, telegramUsername) },
+            app_version = Secrets.APP_VERSION,
+            telegram_user_id = validTgId,
+            telegram_linked_at = validTgId?.let { System.currentTimeMillis() }
         )
 
         // 5. Save to Supabase Cloud
-        val outcome = SupabaseRestClient.registerUserDetailed(dto)
+        val outcome = registerUser(dto)
         if (outcome !is SupabaseRegisterOutcome.Success) {
             derived.wipe()
             return@withContext KunjoAuthResult.Error(formatRegisterFailure(outcome, cleanUser, lang))
         }
 
-        if (telegramUserId != null && telegramUserId != 0L) {
-            SupabaseRestClient.linkTelegramUserId(cleanUser, telegramUserId, telegramUsername)
+        if (validTgId != null) {
+            linkTelegram(cleanUser, validTgId, telegramUsername)
         }
-        SupabaseRestClient.setDewangramUsername(cleanUser, cleanUser)
 
+        val defaultStreamLimitMb = if (normalizedAccountType == "SUB") 500 else 0
         // 6. Update local user preferences
         settingsRepository.update { prefs ->
             prefs.copy(
                 kunjoUsername = cleanUser,
-                kunjoAccountType = accountType.uppercase(),
+                kunjoAccountType = normalizedAccountType,
                 kunjoAuthHash = derived.authHash,
-                kunjoCanUpload = (accountType.uppercase() == "MAIN"),
+                kunjoMaxStreamSizeMb = defaultStreamLimitMb,
+                kunjoCanUpload = (normalizedAccountType == "MAIN"),
                 storageChatId = storageChannelId ?: prefs.storageChatId
             )
-        }
-
-        // 7. Send Telegram Alert to Ismail Bhai
-        try {
-            val counts = SupabaseRestClient.fetchUserCounts()
-            AdminAlertBotClient.notifyNewSignup(
-                username = cleanUser,
-                accountType = accountType.uppercase(),
-                parentUsername = parentUsername,
-                country = location.country,
-                city = location.city,
-                isp = location.isp,
-                deviceModel = deviceModel,
-                totalUsers = counts.totalUsers,
-                mainUsers = counts.mainUsers,
-                subUsers = counts.subUsers
-            )
-        } catch (_: Throwable) {
-            // Silently continue
         }
 
         derived.wipe()
         KunjoAuthResult.Success(
             username = cleanUser,
-            accountType = accountType.uppercase(),
+            accountType = normalizedAccountType,
             decryptedSession = sessionString
         )
     }
@@ -315,6 +574,15 @@ class KunjoAuthRepository(
 
         val authHashToCheck = remoteUser.auth_hash
         val saltToCheck = remoteUser.encryption_salt
+        if (authHashToCheck.isBlank() || saltToCheck.isBlank()) {
+            return@withContext KunjoAuthResult.Error(
+                bi(
+                    "This account uses Telegram sign-in and has no password configured yet. Sign in via Telegram or reset your password first.",
+                    "এই অ্যাকাউন্টটি টেলিগ্রাম-ভিত্তিক এবং এখনো পাসওয়ার্ড সেট করা হয়নি। টেলিগ্রাম দিয়ে লগইন করুন অথবা পাসওয়ার্ড সেট করুন।",
+                    lang
+                )
+            )
+        }
         val encryptedBlob = remoteUser.encrypted_session_blob
         val ivVector = remoteUser.iv_vector
         val accountType = remoteUser.account_type
@@ -322,7 +590,7 @@ class KunjoAuthRepository(
 
         // 2. Derive key locally using remote salt
         val derived = runCatching {
-            ZeroKnowledgeVault.deriveKeys(password.toCharArray(), saltToCheck.ifBlank { null })
+            ZeroKnowledgeVault.deriveKeys(password.toCharArray(), saltToCheck)
         }.getOrElse {
             return@withContext KunjoAuthResult.Error(
                 bi("Account encryption salt is invalid.", "অ্যাকাউন্টের এনক্রিপশন সল্ট ত্রুটিপূর্ণ।", lang)
@@ -330,7 +598,7 @@ class KunjoAuthRepository(
         }
 
         // 3. Verify Auth Hash
-        if (derived.authHash != authHashToCheck) {
+        if (!hashesEqual(derived.authHash, authHashToCheck)) {
             derived.wipe()
             return@withContext KunjoAuthResult.Error(
                 bi("Incorrect password. Please try again.", "ভুল পাসওয়ার্ড! পুনরায় চেষ্টা করুন।", lang)
@@ -398,7 +666,15 @@ class KunjoAuthRepository(
         verifiedTelegramUserId = verifiedTelegramUserId,
         fetchUser = SupabaseRestClient::getUserByUsername,
         updateCredentials = { user, hash, blob, iv, channelId, salt ->
-            SupabaseRestClient.updateSessionCredentials(user, hash, blob, iv, channelId, salt)
+            SupabaseRestClient.updateSessionCredentials(
+                username = user,
+                authHash = hash,
+                encryptedBlob = blob,
+                ivVector = iv,
+                primaryChannelId = channelId,
+                encryptionSalt = salt,
+                verifiedTelegramUserId = verifiedTelegramUserId
+            )
         }
     )
 
@@ -408,7 +684,8 @@ class KunjoAuthRepository(
         freshSessionString: String,
         verifiedTelegramUserId: Long?,
         fetchUser: suspend (String) -> KunjoUserDto?,
-        updateCredentials: suspend (String, String, String, String, Long?, String?) -> Boolean
+        updateCredentials: suspend (String, String, String, String, Long?, String?) -> Boolean,
+        fetchSubPolicy: suspend (String) -> FamilyMemberPolicy? = SupabaseRestClient::getSubAccountPolicy
     ): KunjoAuthResult = withContext(Dispatchers.IO) {
         val lang = currentLang()
         val cleanUser = username.trim().lowercase().removePrefix("@")
@@ -477,11 +754,25 @@ class KunjoAuthRepository(
         }
 
         val accountType = existing.account_type.ifBlank { "MAIN" }
+        var streamLimitMb = 0
+        var canUpload = accountType.equals("MAIN", ignoreCase = true)
+        if (accountType.equals("SUB", ignoreCase = true)) {
+            streamLimitMb = 500
+            canUpload = false
+            val policyKey = existing.id?.takeIf { it.isNotBlank() } ?: cleanUser
+            fetchSubPolicy(policyKey)?.let { policy ->
+                streamLimitMb = policy.max_stream_size_mb
+                canUpload = policy.can_upload
+            }
+        }
         settingsRepository.update { prefs ->
             prefs.copy(
                 kunjoUsername = cleanUser,
                 kunjoAccountType = accountType,
-                kunjoAuthHash = derived.authHash
+                kunjoAuthHash = derived.authHash,
+                kunjoMaxStreamSizeMb = streamLimitMb,
+                kunjoCanUpload = canUpload,
+                storageChatId = existing.primary_channel_id ?: prefs.storageChatId
             )
         }
 
@@ -491,12 +782,28 @@ class KunjoAuthRepository(
 
     suspend fun updateUsername(
         currentUsername: String,
-        newUsername: String
+        newUsername: String,
+        telegramUserId: Long? = null
+    ): KunjoAuthResult = updateUsernameWith(
+        currentUsername = currentUsername,
+        newUsername = newUsername,
+        telegramUserId = telegramUserId,
+        fetchByUsername = SupabaseRestClient::getUserByUsername,
+        performUpdate = SupabaseRestClient::updateUsername
+    )
+
+    internal suspend fun updateUsernameWith(
+        currentUsername: String,
+        newUsername: String,
+        telegramUserId: Long? = null,
+        fetchByUsername: suspend (String) -> KunjoUserDto?,
+        performUpdate: suspend (String, String, String?, Long?) -> Boolean
     ): KunjoAuthResult = withContext(Dispatchers.IO) {
         val lang = currentLang()
         val cleanCurrent = currentUsername.trim().lowercase().removePrefix("@")
         val cleanNew = newUsername.trim().lowercase().removePrefix("@")
-        val currentAccountType = settingsRepository.preferences.first().kunjoAccountType.ifBlank { "MAIN" }
+        val localPrefs = settingsRepository.preferences.first()
+        val currentAccountType = localPrefs.kunjoAccountType.ifBlank { "MAIN" }
 
         if (cleanNew == cleanCurrent) {
             return@withContext KunjoAuthResult.Success(cleanNew, currentAccountType, null)
@@ -517,7 +824,7 @@ class KunjoAuthRepository(
         }
 
         // Check uniqueness on Supabase
-        val existing = SupabaseRestClient.getUserByUsername(cleanNew)
+        val existing = fetchByUsername(cleanNew)
         if (existing != null) {
             return@withContext KunjoAuthResult.Error(
                 bi(
@@ -528,7 +835,14 @@ class KunjoAuthRepository(
             )
         }
 
-        val success = SupabaseRestClient.updateUsername(cleanCurrent, cleanNew)
+        val resolvedTelegramUserId = telegramUserId?.takeIf { it > 0L }
+            ?: runCatching { telegramClient?.getCurrentUser()?.id }.getOrNull()?.takeIf { it > 0L }
+        val success = performUpdate(
+            cleanCurrent,
+            cleanNew,
+            localPrefs.kunjoAuthHash,
+            resolvedTelegramUserId
+        )
         if (!success) {
             return@withContext KunjoAuthResult.Error(
                 bi(

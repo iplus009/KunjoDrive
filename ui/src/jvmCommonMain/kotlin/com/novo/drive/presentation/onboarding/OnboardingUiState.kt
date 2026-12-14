@@ -3,8 +3,10 @@ package com.novo.drive.presentation.onboarding
 import com.novo.drive.presentation.common.UiText
 
 import com.novo.drive.core.telegram.CodeDeliveryChannel
+import com.novo.drive.domain.model.ChannelMergeProgress
 import com.novo.drive.domain.model.Country
 import com.novo.drive.domain.model.DriveChannel
+import com.novo.drive.domain.model.PendingChannelMerge
 
 data class OnboardingUiState(
     val step: OnboardingStep = OnboardingStep.WELCOME,
@@ -23,6 +25,9 @@ data class OnboardingUiState(
     val channels: List<DriveChannel> = emptyList(),
     val selectedChatId: Long? = null,
     val channelCreated: Boolean = false,
+    val creatingDrive: Boolean = false,
+    val pendingMerges: List<PendingChannelMerge> = emptyList(),
+    val mergeProgress: ChannelMergeProgress? = null,
     val backupDcim: Boolean = true,
     val backupPictures: Boolean = true,
     val backupMovies: Boolean = false,

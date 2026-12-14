@@ -84,4 +84,17 @@ class FileQueryBuilderTest {
         val notBacked = FileQueryBuilder.build(FileQuerySpec(notBackedUpOnly = true)).sql
         assertTrue(notBacked.contains("backupState != 'BACKED_UP'"))
     }
+
+    @Test
+    fun `hiddenOnly and archivedOnly remain satisfiable when show flags are false`() {
+        val hiddenSql = FileQueryBuilder.build(FileQuerySpec(hiddenOnly = true)).sql
+        assertTrue(hiddenSql.contains("isHidden = 1"))
+        assertFalse(hiddenSql.contains("isHidden = 0"))
+        assertFalse(hiddenSql.contains("hidden_folders"))
+
+        val archivedSql = FileQueryBuilder.build(FileQuerySpec(archivedOnly = true)).sql
+        assertTrue(archivedSql.contains("isArchived = 1"))
+        assertFalse(archivedSql.contains("isArchived = 0"))
+        assertFalse(archivedSql.contains("archived_folders"))
+    }
 }

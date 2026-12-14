@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,8 +27,8 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
@@ -52,16 +53,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -74,7 +81,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import coil3.compose.AsyncImagePainter
 import com.novo.drive.core.crypto.CryptoKeys
 import com.novo.drive.core.crypto.StreamCrypto
 import com.novo.drive.core.crypto.WrappedKeyRepository
@@ -84,16 +90,30 @@ import com.novo.drive.core.media.TelegramMediaByteSource
 import com.novo.drive.core.telegram.TelegramClient
 import com.novo.drive.desktop.media.ExternalMediaPlayer
 import com.novo.drive.desktop.media.MediaStreamServer
+import com.novo.drive.desktop.media.player.DesktopPlayerCommand
 import com.novo.drive.desktop.media.player.IplusDesktopMediaPlayer
 import com.novo.drive.desktop.media.player.VlcPlayback
 import com.novo.drive.desktop.resources.preview_open_externally
 import com.novo.drive.desktop.resources.preview_open_failed
 import com.novo.drive.desktop.resources.preview_stream
+import com.novo.drive.resources.desktop_share_revealed_copied
+import com.novo.drive.resources.preview_copied_file_path
+import com.novo.drive.resources.preview_copy_file_path
+import com.novo.drive.resources.preview_share_chooser_title
+import com.novo.drive.resources.preview_share_copy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import com.novo.drive.domain.model.DriveFile
 import com.novo.drive.presentation.common.Formatters
 import com.novo.drive.presentation.common.LinkedText
 import com.novo.drive.presentation.common.MarkdownText
 import com.novo.drive.presentation.common.load
+import com.novo.drive.presentation.components.CollectShareHost
 import com.novo.drive.presentation.components.ConfirmDialog
 import com.novo.drive.presentation.components.EmptyState
 import com.novo.drive.presentation.components.ErrorState
@@ -101,6 +121,7 @@ import com.novo.drive.presentation.components.FileInfoSheet
 import com.novo.drive.presentation.components.LoadingState
 import com.novo.drive.presentation.components.RenameDialog
 import com.novo.drive.presentation.platform.LocalFileRevealer
+import com.novo.drive.presentation.platform.LocalFileSharer
 import com.novo.drive.presentation.platform.LocalUrlOpener
 import com.novo.drive.presentation.preview.PreviewContent
 import com.novo.drive.presentation.preview.PreviewViewModel
@@ -116,12 +137,12 @@ import com.novo.drive.resources.common_upload
 import com.novo.drive.resources.files_hide
 import com.novo.drive.resources.files_show_in_file_manager
 import com.novo.drive.resources.files_unhide
+import com.novo.drive.resources.note_edit_action
 import com.novo.drive.resources.preview_add_favorites
 import com.novo.drive.resources.preview_archive
 import com.novo.drive.resources.preview_confirm_trash_file_message
 import com.novo.drive.resources.preview_download_view
 import com.novo.drive.resources.preview_file_info
-import com.novo.drive.resources.preview_image_undecodable
 import com.novo.drive.resources.preview_move_to_trash
 import com.novo.drive.resources.preview_next
 import com.novo.drive.resources.preview_no_preview
@@ -148,12 +169,18 @@ import com.novo.drive.desktop.resources.Res as DesktopRes
 @Composable
 fun DesktopPreviewScreen(
     onBack: () -> Unit,
+    onEditNote: (String, String) -> Unit = { _, _ -> },
     viewModel: PreviewViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
     LaunchedEffect(state.closed) { if (state.closed) onBack() }
 
     var index by remember(state.ready) { mutableStateOf(state.initialIndex) }
+    LaunchedEffect(state.files.size) {
+        if (state.files.isNotEmpty() && index > state.files.lastIndex) {
+            index = state.files.lastIndex
+        }
+    }
     val file = state.files.getOrNull(index.coerceIn(0, (state.files.size - 1).coerceAtLeast(0)))
     val infoTarget by viewModel.infoTarget.collectAsState()
     var showOverflow by remember { mutableStateOf(false) }
@@ -162,10 +189,29 @@ fun DesktopPreviewScreen(
     var playerChromeVisible by remember { mutableStateOf(true) }
     LaunchedEffect(file?.id) { playerChromeVisible = true }
 
+    val activeContent = file?.let { current ->
+        viewModel.contentFor(current).collectAsState().value
+    }
+    val isMediaPage = VlcPlayback.available &&
+        (activeContent is PreviewContent.LocalMedia || activeContent is PreviewContent.StreamedMedia)
+    val playerCommands = remember { MutableSharedFlow<DesktopPlayerCommand>(extraBufferCapacity = 8) }
+    val fullscreenController = LocalFullscreenController.current
+
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val fileSharer = LocalFileSharer.current
+    val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
+    val revealedCopiedText = stringResource(Res.string.desktop_share_revealed_copied)
     LaunchedEffect(Unit) {
         viewModel.messages.collect { snackbarHostState.showSnackbar(it.load()) }
     }
+    CollectShareHost(
+        session = viewModel.shareSession,
+        onShared = { paths, mimeType ->
+            fileSharer.share(paths, mimeType, shareChooserTitle)
+            scope.launch { snackbarHostState.showSnackbar(revealedCopiedText) }
+        }
+    )
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -192,6 +238,21 @@ fun DesktopPreviewScreen(
                 },
                 actions = {
                     file?.let { currentFile ->
+                        if (MimeTypes.isText(currentFile.mimeType)) {
+                            IconButton(
+                                onClick = {
+                                    onEditNote(
+                                        currentFile.id,
+                                        currentFile.name.substringBeforeLast('.')
+                                    )
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = stringResource(Res.string.note_edit_action)
+                                )
+                            }
+                        }
                         IconButton(onClick = { viewModel.showInfo(currentFile) }) {
                             Icon(
                                 Icons.Filled.Info,
@@ -211,7 +272,8 @@ fun DesktopPreviewScreen(
                                 viewModel = viewModel,
                                 onDismiss = { showOverflow = false },
                                 onRename = { renameTarget = it },
-                                onTrash = { trashTarget = it }
+                                onTrash = { trashTarget = it },
+                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
                         }
                     }
@@ -229,18 +291,55 @@ fun DesktopPreviewScreen(
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionLeft -> {
+                    val action = resolveDesktopPreviewKeyAction(
+                        key = event.key,
+                        isMediaPage = isMediaPage,
+                        isFullscreen = fullscreenController?.isFullscreen() == true,
+                        hasOpenDialog = renameTarget != null ||
+                            trashTarget != null ||
+                            infoTarget != null ||
+                            showOverflow
+                    )
+                    when (action) {
+                        DesktopKeyAction.PLAYER_PLAY_PAUSE -> {
+                            playerCommands.tryEmit(DesktopPlayerCommand.TOGGLE_PLAY_PAUSE)
+                            true
+                        }
+                        DesktopKeyAction.PLAYER_SEEK_BACK -> {
+                            playerCommands.tryEmit(DesktopPlayerCommand.SEEK_BACKWARD)
+                            true
+                        }
+                        DesktopKeyAction.PLAYER_SEEK_FORWARD -> {
+                            playerCommands.tryEmit(DesktopPlayerCommand.SEEK_FORWARD)
+                            true
+                        }
+                        DesktopKeyAction.PLAYER_TOGGLE_MUTE -> {
+                            playerCommands.tryEmit(DesktopPlayerCommand.TOGGLE_MUTE)
+                            true
+                        }
+                        DesktopKeyAction.TOGGLE_FULLSCREEN -> {
+                            fullscreenController?.toggle()
+                            true
+                        }
+                        DesktopKeyAction.EXIT_FULLSCREEN -> {
+                            if (fullscreenController?.isFullscreen() == true) {
+                                fullscreenController.toggle()
+                                true
+                            } else false
+                        }
+                        DesktopKeyAction.NAVIGATE_BACK -> {
+                            onBack()
+                            true
+                        }
+                        DesktopKeyAction.PAGER_PREVIOUS -> {
                             if (index > 0) index--
                             true
                         }
-
-                        Key.DirectionRight -> {
+                        DesktopKeyAction.PAGER_NEXT -> {
                             if (index < state.files.lastIndex) index++
                             true
                         }
-
-                        else -> false
+                        DesktopKeyAction.NONE -> false
                     }
                 }
         ) {
@@ -265,6 +364,8 @@ fun DesktopPreviewScreen(
                         viewModel = viewModel,
                         file = pageFile,
                         snackbarHostState = snackbarHostState,
+                        chromeVisible = playerChromeVisible,
+                        playerCommands = playerCommands,
                         onPlayerControlsVisibilityChange = { playerChromeVisible = it }
                     )
                 }
@@ -333,9 +434,12 @@ private fun PreviewOverflowMenu(
     viewModel: PreviewViewModel,
     onDismiss: () -> Unit,
     onRename: (DriveFile) -> Unit,
-    onTrash: (DriveFile) -> Unit
+    onTrash: (DriveFile) -> Unit,
+    onMessage: (String) -> Unit
 ) {
     val fileRevealer = LocalFileRevealer.current
+    val clipboard = LocalClipboardManager.current
+    val copiedPathText = stringResource(Res.string.preview_copied_file_path)
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
             text = {
@@ -349,11 +453,31 @@ private fun PreviewOverflowMenu(
                 viewModel.setFavorite(file, !file.isFavorite)
             }
         )
+        if (file.hasLocalCopy || file.hasRemoteCopy) {
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.preview_share_copy)) },
+                onClick = {
+                    onDismiss()
+                    viewModel.share(file)
+                }
+            )
+        }
         val localPath = file.localPath
+        val localExists = remember(localPath) { localPath != null && File(localPath).exists() }
+        if (localPath != null && localExists) {
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.preview_copy_file_path)) },
+                onClick = {
+                    onDismiss()
+                    clipboard.setText(AnnotatedString(localPath))
+                    onMessage(copiedPathText)
+                }
+            )
+        }
         if (fileRevealer != null && localPath != null) {
             DropdownMenuItem(
                 text = { Text(stringResource(Res.string.files_show_in_file_manager)) },
-                enabled = remember(localPath) { File(localPath).exists() },
+                enabled = localExists,
                 onClick = {
                     onDismiss()
                     fileRevealer.reveal(localPath)
@@ -456,6 +580,8 @@ private fun PreviewPane(
     viewModel: PreviewViewModel,
     file: DriveFile,
     snackbarHostState: SnackbarHostState,
+    chromeVisible: Boolean,
+    playerCommands: Flow<DesktopPlayerCommand> = emptyFlow(),
     onPlayerControlsVisibilityChange: (Boolean) -> Unit
 ) {
     val content by viewModel.contentFor(file).collectAsState()
@@ -478,64 +604,67 @@ private fun PreviewPane(
         when (val current = content) {
             is PreviewContent.Loading -> LoadingState()
 
-            is PreviewContent.DownloadProgress -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 48.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = stringResource(Res.string.preview_preparing, file.name),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(bottom = 20.dp)
-                )
-                if (current.total > 0) {
-                    LinearWavyProgressIndicator(
-                        progress = {
-                            (current.transferred.toFloat() / current.total).coerceIn(0f, 1f)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                Text(
-                    text = stringResource(
-                        Res.string.preview_progress_bytes,
-                        Formatters.bytes(current.transferred),
-                        Formatters.bytes(current.total)
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-            }
-
-            is PreviewContent.Image -> {
-                var undecodable by remember(current.model) { mutableStateOf(false) }
-                if (undecodable) {
-                    EmptyState(
-                        icon = Icons.Filled.BrokenImage,
-                        title = stringResource(Res.string.preview_image_undecodable)
-                    )
-                } else {
+            is PreviewContent.DownloadProgress -> Box(modifier = Modifier.fillMaxSize()) {
+                val hasThumbnail = current.thumbnailModel != null
+                if (current.thumbnailModel != null) {
                     AsyncImage(
-                        model = current.model,
+                        model = current.thumbnailModel,
                         contentDescription = file.name,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Fit,
-                        onState = { state ->
-                            if (state is AsyncImagePainter.State.Error) undecodable = true
-                        }
+                        filterQuality = FilterQuality.High
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (hasThumbnail) Modifier.background(Color.Black.copy(alpha = 0.45f))
+                            else Modifier
+                        )
+                        .padding(horizontal = 48.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = stringResource(Res.string.preview_preparing, file.name),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (hasThumbnail) Color.White else MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(bottom = 20.dp)
+                    )
+                    if (current.total > 0) {
+                        LinearWavyProgressIndicator(
+                            progress = {
+                                (current.transferred.toFloat() / current.total).coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    Text(
+                        text = stringResource(
+                            Res.string.preview_progress_bytes,
+                            Formatters.bytes(current.transferred),
+                            Formatters.bytes(current.total)
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (hasThumbnail) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 12.dp)
                     )
                 }
             }
+
+            is PreviewContent.Image -> DesktopZoomableImage(
+                model = current.model,
+                thumbnailModel = current.thumbnailModel,
+                contentDescription = file.name,
+                onTap = { onPlayerControlsVisibilityChange(!chromeVisible) }
+            )
 
             is PreviewContent.LocalMedia -> if (VlcPlayback.available) {
                 IplusDesktopMediaPlayer(
@@ -545,7 +674,8 @@ private fun PreviewPane(
                     preferredSubtitleLanguage = preferredSubtitleLanguage,
                     onPreferredAudioLanguage = viewModel::setPreferredAudioLanguage,
                     onPreferredSubtitleLanguage = viewModel::setPreferredSubtitleLanguage,
-                    onControlsVisibilityChange = onPlayerControlsVisibilityChange
+                    onControlsVisibilityChange = onPlayerControlsVisibilityChange,
+                    commands = playerCommands
                 )
             } else {
                 OpenExternallyState(
@@ -571,7 +701,8 @@ private fun PreviewPane(
                     preferredSubtitleLanguage = preferredSubtitleLanguage,
                     onPreferredAudioLanguage = viewModel::setPreferredAudioLanguage,
                     onPreferredSubtitleLanguage = viewModel::setPreferredSubtitleLanguage,
-                    onControlsVisibilityChange = onPlayerControlsVisibilityChange
+                    onControlsVisibilityChange = onPlayerControlsVisibilityChange,
+                    playerCommands = playerCommands
                 )
             } else {
                 StreamState(
@@ -723,14 +854,16 @@ private fun InlineStreamPlayer(
     preferredSubtitleLanguage: String,
     onPreferredAudioLanguage: (String) -> Unit,
     onPreferredSubtitleLanguage: (String) -> Unit,
-    onControlsVisibilityChange: (Boolean) -> Unit
+    onControlsVisibilityChange: (Boolean) -> Unit,
+    playerCommands: Flow<DesktopPlayerCommand> = emptyFlow()
 ) {
     val streamServer = koinInject<MediaStreamServer>()
     val telegramClient = koinInject<TelegramClient>()
     val streamCrypto = koinInject<StreamCrypto>()
     val wrappedKeyRepository = koinInject<WrappedKeyRepository>()
-    val url = remember(file.id) {
-        streamServer.serve(file.name, file.mimeType) {
+    var streamUrl by remember(file.id) { mutableStateOf<String?>(null) }
+    DisposableEffect(file.id) {
+        val url = streamServer.serve(file.name, file.mimeType) {
             if (content.parts.isEmpty()) {
                 TelegramMediaByteSource(telegramClient, content.remoteFileId)
             } else {
@@ -747,16 +880,28 @@ private fun InlineStreamPlayer(
                 )
             }
         }
+        streamUrl = url
+        onDispose {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                streamServer.release(url)
+            }
+        }
     }
-    IplusDesktopMediaPlayer(
-        mrl = url,
-        isAudio = content.isAudio,
-        preferredAudioLanguage = preferredAudioLanguage,
-        preferredSubtitleLanguage = preferredSubtitleLanguage,
-        onPreferredAudioLanguage = onPreferredAudioLanguage,
-        onPreferredSubtitleLanguage = onPreferredSubtitleLanguage,
-        onControlsVisibilityChange = onControlsVisibilityChange
-    )
+    val url = streamUrl
+    if (url == null) {
+        LoadingState()
+    } else {
+        IplusDesktopMediaPlayer(
+            mrl = url,
+            isAudio = content.isAudio,
+            preferredAudioLanguage = preferredAudioLanguage,
+            preferredSubtitleLanguage = preferredSubtitleLanguage,
+            onPreferredAudioLanguage = onPreferredAudioLanguage,
+            onPreferredSubtitleLanguage = onPreferredSubtitleLanguage,
+            onControlsVisibilityChange = onControlsVisibilityChange,
+            commands = playerCommands
+        )
+    }
 }
 
 @Composable
@@ -843,3 +988,50 @@ private fun openExternally(path: String): Boolean = runCatching {
     check(target.exists())
     Desktop.getDesktop().open(target)
 }.isSuccess
+
+internal enum class DesktopKeyAction {
+    PLAYER_PLAY_PAUSE,
+    PLAYER_SEEK_BACK,
+    PLAYER_SEEK_FORWARD,
+    PLAYER_TOGGLE_MUTE,
+    TOGGLE_FULLSCREEN,
+    EXIT_FULLSCREEN,
+    NAVIGATE_BACK,
+    PAGER_PREVIOUS,
+    PAGER_NEXT,
+    NONE
+}
+
+internal fun resolveDesktopPreviewKeyAction(
+    key: Key,
+    isMediaPage: Boolean,
+    isFullscreen: Boolean,
+    hasOpenDialog: Boolean
+): DesktopKeyAction {
+    if (hasOpenDialog) return DesktopKeyAction.NONE
+    return when (key) {
+        Key.Escape -> if (isFullscreen) {
+            DesktopKeyAction.EXIT_FULLSCREEN
+        } else {
+            DesktopKeyAction.NAVIGATE_BACK
+        }
+        Key.F -> if (isMediaPage) DesktopKeyAction.TOGGLE_FULLSCREEN else DesktopKeyAction.NONE
+        Key.Spacebar, Key.K -> if (isMediaPage) {
+            DesktopKeyAction.PLAYER_PLAY_PAUSE
+        } else {
+            DesktopKeyAction.NONE
+        }
+        Key.M -> if (isMediaPage) DesktopKeyAction.PLAYER_TOGGLE_MUTE else DesktopKeyAction.NONE
+        Key.DirectionLeft -> if (isMediaPage) {
+            DesktopKeyAction.PLAYER_SEEK_BACK
+        } else {
+            DesktopKeyAction.PAGER_PREVIOUS
+        }
+        Key.DirectionRight -> if (isMediaPage) {
+            DesktopKeyAction.PLAYER_SEEK_FORWARD
+        } else {
+            DesktopKeyAction.PAGER_NEXT
+        }
+        else -> DesktopKeyAction.NONE
+    }
+}

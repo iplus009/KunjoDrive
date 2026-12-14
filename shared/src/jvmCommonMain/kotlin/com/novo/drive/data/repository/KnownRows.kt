@@ -6,8 +6,8 @@ import com.novo.drive.data.remote.telegram.RemoteFileManifest
 
 internal data class KnownRows(
     val manifests: Map<RemoteDocument, RemoteFileManifest?>,
-    val byId: Map<String, FileEntity>,
-    val byUniqueId: Map<String, FileEntity>,
+    val byId: MutableMap<String, FileEntity>,
+    val byUniqueId: MutableMap<String, FileEntity>,
     val splitCounts: Map<String, Int>,
-    val firstPartStored: Set<String>
+    val firstPartStored: MutableSet<String>
 )

@@ -2,7 +2,7 @@ import java.io.File
 import java.util.Properties
 
 // Generate Secrets.kt from the gitignored root .env file so credentials never live in source.
-// See .env.example for the keys: KUNJO_BOT_TOKEN, KUNJO_ADMIN_CHAT_ID, KUNJO_SUPABASE_URL, KUNJO_SUPABASE_KEY.
+// See .env.example for the keys: KUNJO_SUPABASE_URL, KUNJO_SUPABASE_KEY.
 // Note: everything here is compiled into the APK — only client-safe values belong here.
 val generateSecrets = tasks.register("generateSecrets") {
     val outDir = layout.buildDirectory.dir("generated/secrets-kotlin")
@@ -15,8 +15,17 @@ val generateSecrets = tasks.register("generateSecrets") {
         val envFile: File = rootProject.file(".env")
         if (envFile.exists()) envFile.inputStream().use { props.load(it) }
 
-        fun prop(key: String): String = System.getenv(key)?.takeIf { it.isNotBlank() }
-            ?: props.getProperty(key, "").trim()
+        fun escapeKotlinString(raw: String): String = raw
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("$", "\\$")
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+
+        fun prop(key: String): String = escapeKotlinString(
+            System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: props.getProperty(key, "").trim()
+        )
 
         val dir: File = outDir.get().asFile
         dir.mkdirs()
@@ -24,11 +33,9 @@ val generateSecrets = tasks.register("generateSecrets") {
             """package com.novo.drive.core.network
 
 internal object Secrets {
-    const val BOT_TOKEN: String = "${prop("KUNJO_BOT_TOKEN")}"
-    const val ADMIN_CHAT_ID: String = "${prop("KUNJO_ADMIN_CHAT_ID")}"
     const val SUPABASE_URL: String = "${prop("KUNJO_SUPABASE_URL")}"
     const val SUPABASE_KEY: String = "${prop("KUNJO_SUPABASE_KEY")}"
-    const val APP_VERSION: String = "v$appVersionValue"
+    const val APP_VERSION: String = "v${escapeKotlinString(appVersionValue)}"
 }
 """
         )

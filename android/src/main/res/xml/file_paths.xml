@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <cache-path name="cache" path="." />
-    <files-path name="files" path="." />
+    <cache-path name="protected_zips" path="protected_zips/" />
+    <cache-path name="previews" path="previews/" />
+    <cache-path name="thumbnails" path="thumbnails/" />
+    <cache-path name="export_logs" path="logs/" />
+    <cache-path name="cache_root" path="." />
+    <files-path name="imports" path="imports/" />
+    <files-path name="notes" path="notes/" />
+    <files-path name="previews_files" path="previews/" />
+    <files-path name="tdlib_files" path="tdlib/files/" />
+    <external-cache-path name="external_cache" path="." />
     <external-files-path name="external_files" path="." />
     <external-path name="external" path="." />
 </paths>

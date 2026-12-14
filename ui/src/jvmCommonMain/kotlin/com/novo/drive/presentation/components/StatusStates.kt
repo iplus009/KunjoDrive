@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.novo.drive.presentation.components.craft.CraftSizes
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_retry
 
@@ -76,7 +78,11 @@ fun EmptyState(
         }
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(20.dp))
-            Button(onClick = onAction, shapes = ButtonDefaults.shapes()) {
+            Button(
+                onClick = onAction,
+                modifier = Modifier.heightIn(min = CraftSizes.MinTouchTarget),
+                shapes = ButtonDefaults.shapes()
+            ) {
                 Text(actionLabel)
             }
         }
@@ -107,6 +113,7 @@ fun ErrorState(
             Spacer(Modifier.height(16.dp))
             Button(
                 onClick = it,
+                modifier = Modifier.heightIn(min = CraftSizes.MinTouchTarget),
                 shapes = ButtonDefaults.shapes()
             ) { Text(stringResource(Res.string.common_retry)) }
         }

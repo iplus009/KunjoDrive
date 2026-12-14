@@ -2,6 +2,7 @@ package com.novo.drive.data.repository
 
 import com.novo.drive.core.common.SafeLog
 import com.novo.drive.core.files.AppStoragePaths
+import com.novo.drive.core.files.ShareTempCleanup
 import com.novo.drive.core.files.StorageInspector
 import com.novo.drive.core.media.ThumbnailMemoryCache
 import com.novo.drive.core.telegram.TelegramClient
@@ -39,6 +40,7 @@ class CacheRepositoryImpl(
 
     override suspend fun clearThumbnails() {
         thumbnailDir().deleteRecursively()
+        uploadThumbDir().deleteRecursively()
         thumbnailDao.deleteAll()
         thumbnailMemoryCache.clear()
         refreshStats()
@@ -56,7 +58,9 @@ class CacheRepositoryImpl(
     override suspend fun clearTemp() {
         clearType(CacheEntryType.TEMP)
         stagingDir().deleteRecursively()
+        partsDir().deleteRecursively()
         assemblyDir().deleteRecursively()
+        ShareTempCleanup.clearAll(storagePaths.cacheDir)
         refreshStats()
     }
 
@@ -71,8 +75,9 @@ class CacheRepositoryImpl(
     }
 
     override suspend fun enforceLimit(maxBytes: Long) {
+        ShareTempCleanup.cleanupStaleShareFiles(storagePaths.cacheDir)
         refreshStats()
-        var total = stats.value.totalBytes
+        var total = cacheDao.totalSizeBytes() + thumbnailDao.totalSizeBytes()
         if (total <= maxBytes) return
 
         while (total > maxBytes) {
@@ -92,6 +97,7 @@ class CacheRepositoryImpl(
             for (victim in victims) {
                 File(victim.path).delete()
                 thumbnailDao.delete(victim.fileId)
+                thumbnailMemoryCache.remove(victim.fileId)
                 total -= victim.sizeBytes
                 if (total <= maxBytes) break
             }
@@ -107,6 +113,8 @@ class CacheRepositoryImpl(
     }
 
     private fun thumbnailDir(): File = File(storagePaths.cacheDir, "thumbnails")
+
+    private fun uploadThumbDir(): File = File(storagePaths.cacheDir, "upload-thumbs")
 
     private fun stagingDir(): File = File(storagePaths.cacheDir, "staging")
 

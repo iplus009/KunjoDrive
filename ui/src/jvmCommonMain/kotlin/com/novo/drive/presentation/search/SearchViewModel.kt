@@ -2,25 +2,33 @@ package com.novo.drive.presentation.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.novo.drive.core.files.ShareFilePreparer
 import com.novo.drive.core.ocr.OcrIndexService
 import com.novo.drive.domain.model.FileCategory
 import com.novo.drive.domain.model.FileQuerySpec
 import com.novo.drive.domain.model.FileSortField
 import com.novo.drive.domain.model.SortDirection
 import com.novo.drive.domain.repository.FileRepository
+import com.novo.drive.domain.repository.SettingsRepository
 import com.novo.drive.domain.repository.TransferRepository
 import com.novo.drive.domain.repository.TrashRepository
 import com.novo.drive.domain.usecase.MakeAvailableOfflineUseCase
+import com.novo.drive.presentation.common.UiText
+import com.novo.drive.presentation.components.SharePreparationSession
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -37,8 +45,19 @@ class SearchViewModel(
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
-    private val ocrIndexService: OcrIndexService
+    private val ocrIndexService: OcrIndexService,
+    private val settingsRepository: SettingsRepository,
+    shareFilePreparer: ShareFilePreparer
 ) : ViewModel() {
+
+    private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
+    val messages: SharedFlow<UiText> = _messages.asSharedFlow()
+
+    val shareSession = SharePreparationSession(
+        preparer = shareFilePreparer,
+        scope = viewModelScope,
+        onMessage = { _messages.tryEmit(it) }
+    )
 
     init {
         viewModelScope.launch {
@@ -61,6 +80,7 @@ class SearchViewModel(
                 !filterValues.backedUpOnly && !filterValues.notBackedUpOnly &&
                 filterValues.minSizeMb == null
             ) {
+                searching.update { false }
                 flowOf(emptyList())
             } else {
                 searching.update { true }
@@ -156,6 +176,15 @@ class SearchViewModel(
         viewModelScope.launch { ids.forEach { transferRepository.enqueueDownload(it) } }
     }
 
+    fun shareSelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            shareSession.share(fileRepository.getFiles(ids))
+        }
+    }
+
     fun favoriteSelected() {
         val ids = selection.value.toList()
         clearSelection()
@@ -172,6 +201,19 @@ class SearchViewModel(
         val ids = selection.value.toList()
         clearSelection()
         viewModelScope.launch {
+            val prefs = settingsRepository.preferences.first()
+            if (prefs.kunjoAccountType == "SUB") {
+                _messages.tryEmit(
+                    UiText.Plain(
+                        com.novo.drive.core.common.bi(
+                            "Deleting files or moving to trash is not permitted on a sub-account.",
+                            "সাব-অ্যাকাউন্টে ফাইল ডিলিট বা ট্র্যাশে পাঠানোর অনুমতি নেই",
+                            prefs.language
+                        )
+                    )
+                )
+                return@launch
+            }
             withContext(NonCancellable) { trashRepository.moveFilesToTrash(ids) }
         }
     }

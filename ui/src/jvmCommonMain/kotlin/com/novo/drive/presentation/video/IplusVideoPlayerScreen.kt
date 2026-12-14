@@ -36,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -76,7 +77,9 @@ import com.novo.drive.domain.repository.TransferRepository
 import com.novo.drive.presentation.common.Formatters
 import com.novo.drive.presentation.components.EmptyState
 import com.novo.drive.presentation.components.FileThumbnail
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.theme.IplusTheme
 import com.novo.drive.presentation.files.IplusLocalFileOperations
 import com.novo.drive.presentation.platform.LocalFileOpener
 import com.novo.drive.presentation.preview.PreviewSequence
@@ -208,6 +211,7 @@ fun IplusVideoPlayerScreen(
     viewModel: IplusVideoPlayerViewModel = koinViewModel()
 ) {
     DedicatedCinemaTheaterTheme {
+        val palette = IplusTheme.palette
         val isBn = com.novo.drive.presentation.common.isBengaliUi()
         val fileOpener = LocalFileOpener.current
 
@@ -308,8 +312,8 @@ fun IplusVideoPlayerScreen(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF8B5CF6).copy(alpha = 0.20f),
-                                Color(0xFF00E5FF).copy(alpha = 0.08f),
+                                palette.accentSecondary.copy(alpha = 0.20f),
+                                palette.accentPrimary.copy(alpha = 0.08f),
                                 Color.Transparent
                             )
                         )
@@ -331,7 +335,7 @@ fun IplusVideoPlayerScreen(
                                 Text(
                                     text = if (isBn) "২০০% ভলিউম বুস্ট • স্ট্রিমিং ও অফলাইন ডাউনলোড হাব" else "200% Volume Boost • Streaming & Offline Download Hub",
                                     fontSize = 10.sp,
-                                    color = Color(0xFF00E5FF)
+                                    color = palette.accentPrimary
                                 )
                             }
                         },
@@ -348,14 +352,9 @@ fun IplusVideoPlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .liquidGlassBackground(
-                                shape = RoundedCornerShape(24.dp),
-                                tintAlpha = 0.90f,
-                                borderAlpha = 0.25f,
-                                borderWidth = 1.dp
-                            )
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(24.dp))
+                            .clip(CraftShapes.Pill)
+                            .background(palette.surfaceColor)
+                            .border(CraftSizes.Hairline, palette.surfaceBorder, CraftShapes.Pill)
                             .padding(6.dp)
                     ) {
                         Row(
@@ -367,21 +366,21 @@ fun IplusVideoPlayerScreen(
                                 label = if (isBn) "লাইব্রেরি" else "Library",
                                 icon = Icons.Filled.Movie,
                                 isSelected = currentTab == CinemaSourceTab.LIBRARY,
-                                accentColor = Color(0xFF00E5FF),
+                                accentColor = palette.accentPrimary,
                                 onClick = { currentTab = CinemaSourceTab.LIBRARY }
                             )
                             CinemaBottomNavTab(
                                 label = if (isBn) "ডাউনলোড হাব" else "Downloads",
                                 icon = Icons.Filled.CloudDownload,
                                 isSelected = currentTab == CinemaSourceTab.DOWNLOADS,
-                                accentColor = Color(0xFF8B5CF6),
+                                accentColor = palette.accentSecondary,
                                 onClick = { currentTab = CinemaSourceTab.DOWNLOADS }
                             )
                             CinemaBottomNavTab(
                                 label = if (isBn) "ডিভাইস" else "Device",
                                 icon = Icons.Filled.PhoneAndroid,
                                 isSelected = currentTab == CinemaSourceTab.DEVICE,
-                                accentColor = Color(0xFF00E676),
+                                accentColor = MaterialTheme.colorScheme.tertiary,
                                 onClick = { currentTab = CinemaSourceTab.DEVICE }
                             )
                         }
@@ -403,9 +402,7 @@ fun IplusVideoPlayerScreen(
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(52.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     placeholder = {
                                         Text(
                                             if (isBn) "মুভি বা ভিডিও সার্চ করুন..." else "Search movies or videos...",
@@ -413,7 +410,7 @@ fun IplusVideoPlayerScreen(
                                             color = Color.White.copy(alpha = 0.5f)
                                         )
                                     },
-                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Color(0xFF00E5FF)) },
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = palette.accentPrimary) },
                                     trailingIcon = {
                                         if (searchQuery.isNotEmpty()) {
                                             IconButton(onClick = { searchQuery = "" }) {
@@ -422,11 +419,11 @@ fun IplusVideoPlayerScreen(
                                         }
                                     },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = CraftShapes.Input,
                                     colors = TextFieldDefaults.colors(
                                         focusedContainerColor = Color.White.copy(alpha = 0.08f),
                                         unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
-                                        focusedIndicatorColor = Color(0xFF00E5FF),
+                                        focusedIndicatorColor = palette.accentPrimary,
                                         unfocusedIndicatorColor = Color.White.copy(alpha = 0.15f),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White
@@ -452,12 +449,12 @@ fun IplusVideoPlayerScreen(
                                     Box(
                                         modifier = Modifier
                                             .heightIn(min = 38.dp)
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(if (isSelected) Color(0xFF00E5FF).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+                                            .clip(CraftShapes.Pill)
+                                            .background(if (isSelected) palette.accentPrimary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
                                             .border(
-                                                width = 1.dp,
-                                                color = if (isSelected) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.15f),
-                                                shape = RoundedCornerShape(18.dp)
+                                                width = CraftSizes.Hairline,
+                                                color = if (isSelected) palette.accentPrimary else Color.White.copy(alpha = 0.15f),
+                                                shape = CraftShapes.Pill
                                             )
                                             .clickable { selectedCategory = catKey }
                                             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -467,7 +464,7 @@ fun IplusVideoPlayerScreen(
                                             text = catLabel,
                                             fontSize = 12.sp,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.8f)
+                                            color = if (isSelected) palette.accentPrimary else Color.White.copy(alpha = 0.8f)
                                         )
                                     }
                                 }
@@ -514,14 +511,9 @@ fun IplusVideoPlayerScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 6.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .liquidGlassBackground(
-                                        shape = RoundedCornerShape(22.dp),
-                                        tintAlpha = 0.88f,
-                                        borderAlpha = 0.25f,
-                                        borderWidth = 1.dp
-                                    )
-                                    .border(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.40f), RoundedCornerShape(22.dp))
+                                    .clip(CraftShapes.Card)
+                                    .background(palette.surfaceColor)
+                                    .border(CraftSizes.Hairline, palette.accentSecondary.copy(alpha = 0.40f), CraftShapes.Card)
                                     .padding(16.dp)
                             ) {
                                 Row(
@@ -543,9 +535,9 @@ fun IplusVideoPlayerScreen(
                                             drawArc(
                                                 brush = Brush.sweepGradient(
                                                     listOf(
-                                                        Color(0xFF00E5FF),
-                                                        Color(0xFF8B5CF6),
-                                                        Color(0xFF00E5FF)
+                                                        palette.accentPrimary,
+                                                        palette.accentSecondary,
+                                                        palette.accentPrimary
                                                     )
                                                 ),
                                                 startAngle = -90f,
@@ -583,7 +575,7 @@ fun IplusVideoPlayerScreen(
                                                 modifier = Modifier
                                                     .size(6.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color(0xFF00E676))
+                                                    .background(MaterialTheme.colorScheme.tertiary)
                                             )
                                             Spacer(Modifier.width(6.dp))
                                             Text(
@@ -594,7 +586,7 @@ fun IplusVideoPlayerScreen(
                                                 },
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = Color(0xFF00E676)
+                                                color = MaterialTheme.colorScheme.tertiary
                                             )
                                         }
                                     }
@@ -609,9 +601,7 @@ fun IplusVideoPlayerScreen(
                                 OutlinedTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     placeholder = {
                                         Text(
                                             if (isBn) "ডাউনলোড ফাইলে অনুসন্ধান..." else "Search downloaded videos...",
@@ -619,13 +609,13 @@ fun IplusVideoPlayerScreen(
                                             color = Color.White.copy(alpha = 0.5f)
                                         )
                                     },
-                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = Color(0xFF8B5CF6)) },
+                                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = palette.accentSecondary) },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = CraftShapes.Input,
                                     colors = TextFieldDefaults.colors(
                                         focusedContainerColor = Color.White.copy(alpha = 0.08f),
                                         unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
-                                        focusedIndicatorColor = Color(0xFF8B5CF6),
+                                        focusedIndicatorColor = palette.accentSecondary,
                                         unfocusedIndicatorColor = Color.White.copy(alpha = 0.15f),
                                         focusedTextColor = Color.White,
                                         unfocusedTextColor = Color.White
@@ -645,12 +635,12 @@ fun IplusVideoPlayerScreen(
                                         Box(
                                             modifier = Modifier
                                                 .heightIn(min = 38.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(if (isSelected) Color(0xFF8B5CF6).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f))
+                                                .clip(CraftShapes.Pill)
+                                                .background(if (isSelected) palette.accentSecondary.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f))
                                                 .border(
-                                                    width = 1.dp,
-                                                    color = if (isSelected) Color(0xFF8B5CF6) else Color.White.copy(alpha = 0.15f),
-                                                    shape = RoundedCornerShape(14.dp)
+                                                    width = CraftSizes.Hairline,
+                                                    color = if (isSelected) palette.accentSecondary else Color.White.copy(alpha = 0.15f),
+                                                    shape = CraftShapes.Pill
                                                 )
                                                 .clickable { downloadsCategory = chipKey }
                                                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -660,7 +650,7 @@ fun IplusVideoPlayerScreen(
                                                 text = chipLabel,
                                                 fontSize = 11.sp,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isSelected) Color(0xFF8B5CF6) else Color.White.copy(alpha = 0.8f)
+                                                color = if (isSelected) palette.accentSecondary else Color.White.copy(alpha = 0.8f)
                                             )
                                         }
                                     }
@@ -747,25 +737,21 @@ private fun CinemaVideoListRow(
     video: DriveFile,
     onPlay: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = CraftShapes.Card
     val ext = remember(video.name) {
         video.name.substringAfterLast('.', "").uppercase().ifBlank { "VIDEO" }
     }
+    val palette = IplusTheme.palette
     val statusLabel = if (video.hasLocalCopy) "OFFLINE" else "STREAM"
-    val statusColor = if (video.hasLocalCopy) Color(0xFF00E676) else Color(0xFF00E5FF)
+    val statusColor = if (video.hasLocalCopy) MaterialTheme.colorScheme.tertiary else palette.accentPrimary
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(84.dp)
             .clip(shape)
-            .liquidGlassBackground(
-                shape = shape,
-                tintAlpha = 0.85f,
-                borderAlpha = 0.20f,
-                borderWidth = 1.dp
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .background(palette.surfaceColor)
+            .border(CraftSizes.Hairline, palette.surfaceBorder, shape)
             .clickable(role = Role.Button, onClick = onPlay)
             .padding(8.dp)
     ) {
@@ -788,13 +774,13 @@ private fun CinemaVideoListRow(
                         .size(28.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.65f))
-                        .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.8f), CircleShape),
+                        .border(CraftSizes.Hairline, palette.accentPrimary.copy(alpha = 0.8f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PlayArrow,
                         contentDescription = null,
-                        tint = Color(0xFF00E5FF),
+                        tint = palette.accentPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -811,7 +797,7 @@ private fun CinemaVideoListRow(
                         text = ext,
                         fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00E5FF)
+                        color = palette.accentPrimary
                     )
                 }
             }
@@ -872,14 +858,14 @@ private fun CinemaVideoListRow(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF00E5FF).copy(alpha = 0.15f))
-                    .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.6f), CircleShape),
+                    .background(palette.accentPrimary.copy(alpha = 0.15f))
+                    .border(CraftSizes.Hairline, palette.accentPrimary.copy(alpha = 0.6f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = "Play",
-                    tint = Color(0xFF00E5FF),
+                    tint = palette.accentPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -893,19 +879,15 @@ private fun CinemaActiveDownloadRow(
     video: DriveFile?,
     onOpen: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val palette = IplusTheme.palette
+    val shape = CraftShapes.Card
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(84.dp)
             .clip(shape)
-            .liquidGlassBackground(
-                shape = shape,
-                tintAlpha = 0.85f,
-                borderAlpha = 0.20f,
-                borderWidth = 1.dp
-            )
-            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.35f), shape)
+            .background(palette.surfaceColor)
+            .border(CraftSizes.Hairline, palette.accentPrimary.copy(alpha = 0.35f), shape)
             .clickable(enabled = video != null, role = Role.Button, onClick = onOpen)
             .padding(8.dp)
     ) {
@@ -934,7 +916,7 @@ private fun CinemaActiveDownloadRow(
                     Icon(
                         imageVector = Icons.Filled.CloudDownload,
                         contentDescription = null,
-                        tint = Color(0xFF00E5FF),
+                        tint = palette.accentPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -963,7 +945,7 @@ private fun CinemaActiveDownloadRow(
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(CircleShape),
-                    color = Color(0xFF00E5FF),
+                    color = palette.accentPrimary,
                     trackColor = Color.White.copy(alpha = 0.15f)
                 )
 
@@ -988,7 +970,7 @@ private fun CinemaActiveDownloadRow(
                         text = speedText,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00E5FF)
+                        color = palette.accentPrimary
                     )
                 }
             }
@@ -1002,20 +984,16 @@ private fun CinemaCompletedDownloadRow(
     onOpen: () -> Unit
 ) {
     val isBn = com.novo.drive.presentation.common.isBengaliUi()
-    val shape = RoundedCornerShape(16.dp)
+    val palette = IplusTheme.palette
+    val shape = CraftShapes.Card
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(84.dp)
             .clip(shape)
-            .liquidGlassBackground(
-                shape = shape,
-                tintAlpha = 0.85f,
-                borderAlpha = 0.20f,
-                borderWidth = 1.dp
-            )
-            .border(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.30f), shape)
+            .background(palette.surfaceColor)
+            .border(CraftSizes.Hairline, palette.accentSecondary.copy(alpha = 0.30f), shape)
             .clickable(role = Role.Button, onClick = onOpen)
             .padding(8.dp)
     ) {
@@ -1042,7 +1020,7 @@ private fun CinemaCompletedDownloadRow(
                     Icon(
                         imageVector = Icons.Filled.CloudDone,
                         contentDescription = null,
-                        tint = Color(0xFF8B5CF6),
+                        tint = palette.accentSecondary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -1071,7 +1049,7 @@ private fun CinemaCompletedDownloadRow(
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(CircleShape),
-                    color = Color(0xFF8B5CF6),
+                    color = palette.accentSecondary,
                     trackColor = Color.White.copy(alpha = 0.15f)
                 )
 
@@ -1091,7 +1069,7 @@ private fun CinemaCompletedDownloadRow(
                         text = "READY",
                         fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00E676)
+                        color = MaterialTheme.colorScheme.tertiary
                     )
                 }
             }
@@ -1104,20 +1082,16 @@ private fun CinemaDeviceVideoListRow(
     item: LocalVideoItem,
     onPlay: () -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val palette = IplusTheme.palette
+    val shape = CraftShapes.Card
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(84.dp)
             .clip(shape)
-            .liquidGlassBackground(
-                shape = shape,
-                tintAlpha = 0.85f,
-                borderAlpha = 0.20f,
-                borderWidth = 1.dp
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .background(palette.surfaceColor)
+            .border(CraftSizes.Hairline, palette.surfaceBorder, shape)
             .clickable(role = Role.Button, onClick = onPlay)
             .padding(8.dp)
     ) {
@@ -1130,13 +1104,13 @@ private fun CinemaDeviceVideoListRow(
                     .width(120.dp)
                     .height(68.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF00E676).copy(alpha = 0.12f)),
+                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.Movie,
                     contentDescription = null,
-                    tint = Color(0xFF00E676),
+                    tint = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.size(28.dp)
                 )
             }
@@ -1171,14 +1145,14 @@ private fun CinemaDeviceVideoListRow(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFF00E676).copy(alpha = 0.15f))
+                            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f))
                             .padding(horizontal = 4.dp, vertical = 1.dp)
                     ) {
                         Text(
                             text = "LOCAL",
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF00E676)
+                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
                 }
@@ -1190,14 +1164,14 @@ private fun CinemaDeviceVideoListRow(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF00E676).copy(alpha = 0.15f))
-                    .border(1.dp, Color(0xFF00E676).copy(alpha = 0.6f), CircleShape),
+                    .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f))
+                    .border(CraftSizes.Hairline, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = "Play",
-                    tint = Color(0xFF00E676),
+                    tint = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1212,7 +1186,8 @@ private fun CinemaMiniPlayerBar(
     onClose: () -> Unit
 ) {
     val isBn = com.novo.drive.presentation.common.isBengaliUi()
-    val shape = RoundedCornerShape(20.dp)
+    val palette = IplusTheme.palette
+    val shape = CraftShapes.Card
 
     Box(
         modifier = Modifier
@@ -1220,13 +1195,8 @@ private fun CinemaMiniPlayerBar(
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .height(56.dp)
             .clip(shape)
-            .liquidGlassBackground(
-                shape = shape,
-                tintAlpha = 0.92f,
-                borderAlpha = 0.35f,
-                borderWidth = 1.dp
-            )
-            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.40f), shape)
+            .background(palette.surfaceColor)
+            .border(CraftSizes.Hairline, palette.accentPrimary.copy(alpha = 0.40f), shape)
             .clickable(onClick = onExpand)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
@@ -1258,12 +1228,12 @@ private fun CinemaMiniPlayerBar(
                 Text(
                     text = if (isBn) "ট্যাপ করে ফুলস্ক্রিনে দেখুন" else "Tap to watch fullscreen",
                     fontSize = 10.sp,
-                    color = Color(0xFF00E5FF)
+                    color = palette.accentPrimary
                 )
             }
 
             IconButton(onClick = onExpand) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = Color(0xFF00E5FF))
+                Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = palette.accentPrimary)
             }
 
             IconButton(onClick = onClose) {

@@ -6,11 +6,11 @@
 #   • many features added / big update        → bump MAJOR, rest = 0 e.g. v2.0.0
 # appVersionCode must NEVER go down (Android refuses downgrades), so it keeps
 # incrementing by 1 per release regardless of the versionName scheme.
-# APK is named automatically: DewanGram-KunjoDrive-v<appVersion>-<abi>-<buildType>.apk
+# APK is named automatically: KunjoDrive-v<appVersion>-<abi>-<buildType>.apk
 #noinspection UnusedVersionCatalogEntry
-appVersion = "1.2.2"
+appVersion = "2.0.1"
 #noinspection UnusedVersionCatalogEntry
-appVersionCode = "90"
+appVersionCode = "99"
 agp = "9.4.1"
 kotlin = "2.4.20"
 ksp = "2.3.11"

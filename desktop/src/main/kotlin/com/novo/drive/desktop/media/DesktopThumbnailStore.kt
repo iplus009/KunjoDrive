@@ -6,6 +6,10 @@ import com.novo.drive.core.crypto.WrappedKeyRepository
 import com.novo.drive.core.files.AppStoragePaths
 import com.novo.drive.core.files.MimeTypes
 import com.novo.drive.core.files.Urls
+import com.novo.drive.core.media.ApkIconExtractor
+import com.novo.drive.core.media.ExifOrientation
+import com.novo.drive.core.media.ExifOrientationReader
+import com.novo.drive.core.media.ThumbnailDimensions
 import com.novo.drive.core.media.ThumbnailStore
 import com.novo.drive.core.telegram.TelegramClient
 import com.novo.drive.core.telegram.TelegramDownloadEvent
@@ -15,13 +19,15 @@ import com.novo.drive.data.local.entity.FileEntity
 import com.novo.drive.data.local.entity.ThumbnailEntity
 import com.novo.drive.domain.repository.SettingsRepository
 import java.awt.Color
-import java.awt.Image
+import java.awt.RenderingHints
+import java.awt.geom.AffineTransform
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import javax.imageio.IIOImage
 import javax.imageio.ImageIO
-import com.novo.drive.core.media.ApkIconExtractor
+import javax.imageio.ImageWriteParam
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -44,20 +50,30 @@ class DesktopThumbnailStore(
 
     override suspend fun thumbnailBytes(fileId: String): ByteArray? {
         if (!settingsRepository.preferences.first().linkPreviews && isNote(fileId)) {
+            thumbnailDao.byFileId(fileId)?.let { cached ->
+                runCatching { File(cached.path).delete() }
+            }
+            runCatching { File(File(storagePaths.cacheDir, "thumbnails"), "$fileId.thumb").delete() }
             thumbnailDao.delete(fileId)
             return null
         }
         thumbnailDao.byFileId(fileId)?.let { cached ->
             val file = File(cached.path)
-            if (file.exists()) {
-                thumbnailDao.touch(fileId, System.currentTimeMillis())
-                val raw = file.readBytes()
-                return if (cached.encrypted) {
-                    runCatching {
-                        streamCrypto.decryptBytes(thumbnailKey(), raw)
-                    }.getOrNull()
-                } else raw
+            if (file.exists() && cached.width >= MAX_DIMENSION && cached.height >= MAX_DIMENSION) {
+                val raw = runCatching { file.readBytes() }.getOrNull()
+                if (raw != null) {
+                    val decoded = if (cached.encrypted) {
+                        runCatching {
+                            streamCrypto.decryptBytes(thumbnailKey(), raw)
+                        }.getOrNull()
+                    } else raw
+                    if (decoded != null) {
+                        thumbnailDao.touch(fileId, System.currentTimeMillis())
+                        return decoded
+                    }
+                }
             }
+            runCatching { file.delete() }
             thumbnailDao.delete(fileId)
         }
         return generationSemaphore.withPermit { generate(fileId) }
@@ -71,6 +87,15 @@ class DesktopThumbnailStore(
             target.writeBytes(bytes)
             target
         }.getOrNull()
+    }
+
+    override suspend fun invalidate(fileId: String) {
+        thumbnailDao.byFileId(fileId)?.let { cached ->
+            runCatching { File(cached.path).delete() }
+        }
+        runCatching { File(File(storagePaths.cacheDir, "thumbnails"), "$fileId.thumb").delete() }
+        runCatching { File(File(storagePaths.cacheDir, "upload-thumbs"), "$fileId.jpg").delete() }
+        thumbnailDao.delete(fileId)
     }
 
     private suspend fun isNote(fileId: String): Boolean =
@@ -142,23 +167,97 @@ class DesktopThumbnailStore(
     }
 
     private fun decodeImageThumbnail(file: File): BufferedImage? = runCatching {
+        val orientation = ExifOrientationReader.readOrientation(file)
         val original = ImageIO.read(file) ?: return null
-        if (original.width <= MAX_DIMENSION && original.height <= MAX_DIMENSION) {
-            return@runCatching original
+        val oriented = applyExifOrientation(original, orientation)
+        val (targetW, targetH) = ThumbnailDimensions.computeTargetSize(oriented.width, oriented.height)
+        if (oriented.width == targetW && oriented.height == targetH) {
+            return@runCatching oriented
         }
-        val scale = minOf(
-            MAX_DIMENSION.toDouble() / original.width,
-            MAX_DIMENSION.toDouble() / original.height
-        )
-        val targetW = (original.width * scale).toInt().coerceAtLeast(1)
-        val targetH = (original.height * scale).toInt().coerceAtLeast(1)
-        val scaled = original.getScaledInstance(targetW, targetH, IMAGE_SCALE_MODE)
         BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_RGB).also { copy ->
             val graphics = copy.createGraphics()
-            graphics.drawImage(scaled, 0, 0, Color.WHITE, null)
-            graphics.dispose()
+            try {
+                graphics.setRenderingHint(
+                    RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BICUBIC
+                )
+                graphics.setRenderingHint(
+                    RenderingHints.KEY_RENDERING,
+                    RenderingHints.VALUE_RENDER_QUALITY
+                )
+                graphics.setRenderingHint(
+                    RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON
+                )
+                graphics.color = Color.WHITE
+                graphics.fillRect(0, 0, targetW, targetH)
+                graphics.drawImage(oriented, 0, 0, targetW, targetH, null)
+            } finally {
+                graphics.dispose()
+            }
         }
     }.getOrNull()
+
+    private fun applyExifOrientation(
+        image: BufferedImage,
+        orientation: ExifOrientation
+    ): BufferedImage {
+        if (orientation == ExifOrientation.NORMAL) return image
+        val w = image.width
+        val h = image.height
+        val dstW = if (orientation.swapsDimensions) h else w
+        val dstH = if (orientation.swapsDimensions) w else h
+        val tx = AffineTransform()
+        when (orientation) {
+            ExifOrientation.NORMAL -> return image
+            ExifOrientation.FLIP_HORIZONTAL -> {
+                tx.scale(-1.0, 1.0)
+                tx.translate(-w.toDouble(), 0.0)
+            }
+            ExifOrientation.ROTATE_180 -> {
+                tx.translate(w.toDouble(), h.toDouble())
+                tx.rotate(Math.PI)
+            }
+            ExifOrientation.FLIP_VERTICAL -> {
+                tx.scale(1.0, -1.0)
+                tx.translate(0.0, -h.toDouble())
+            }
+            ExifOrientation.TRANSPOSE -> {
+                tx.rotate(-Math.PI / 2.0)
+                tx.scale(-1.0, 1.0)
+            }
+            ExifOrientation.ROTATE_90 -> {
+                tx.translate(h.toDouble(), 0.0)
+                tx.rotate(Math.PI / 2.0)
+            }
+            ExifOrientation.TRANSVERSE -> {
+                tx.translate(h.toDouble(), w.toDouble())
+                tx.rotate(Math.PI / 2.0)
+                tx.scale(-1.0, 1.0)
+            }
+            ExifOrientation.ROTATE_270 -> {
+                tx.translate(0.0, w.toDouble())
+                tx.rotate(-Math.PI / 2.0)
+            }
+        }
+        val imageType = if (image.type == BufferedImage.TYPE_INT_ARGB || image.colorModel.hasAlpha()) {
+            BufferedImage.TYPE_INT_ARGB
+        } else {
+            BufferedImage.TYPE_INT_RGB
+        }
+        return BufferedImage(dstW, dstH, imageType).also { result ->
+            val graphics = result.createGraphics()
+            try {
+                graphics.setRenderingHint(
+                    RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BICUBIC
+                )
+                graphics.drawImage(image, tx, null)
+            } finally {
+                graphics.dispose()
+            }
+        }
+    }
 
     private fun toJpeg(image: BufferedImage): ByteArray {
         val rgb = if (image.type == BufferedImage.TYPE_INT_RGB) {
@@ -166,12 +265,33 @@ class DesktopThumbnailStore(
         } else {
             BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_RGB).also { copy ->
                 val graphics = copy.createGraphics()
-                graphics.drawImage(image, 0, 0, Color.WHITE, null)
-                graphics.dispose()
+                try {
+                    graphics.color = Color.WHITE
+                    graphics.fillRect(0, 0, image.width, image.height)
+                    graphics.drawImage(image, 0, 0, null)
+                } finally {
+                    graphics.dispose()
+                }
             }
         }
         return ByteArrayOutputStream().use { output ->
-            ImageIO.write(rgb, "jpg", output)
+            val writer = ImageIO.getImageWritersByFormatName("jpg").asSequence().firstOrNull()
+            if (writer != null) {
+                try {
+                    val param = writer.defaultWriteParam.apply {
+                        compressionMode = ImageWriteParam.MODE_EXPLICIT
+                        compressionQuality = JPEG_QUALITY
+                    }
+                    ImageIO.createImageOutputStream(output).use { ios ->
+                        writer.output = ios
+                        writer.write(null, IIOImage(rgb, null, null), param)
+                    }
+                } finally {
+                    writer.dispose()
+                }
+            } else {
+                ImageIO.write(rgb, "jpg", output)
+            }
             output.toByteArray()
         }
     }
@@ -202,7 +322,10 @@ class DesktopThumbnailStore(
         if (MimeTypes.isText(entity.mimeType) &&
             !settingsRepository.preferences.first().linkPreviews
         ) return null
-        return runCatching { telegramClient.fetchThumbnail(chatId, messageId) }.getOrNull()
+        val bytes = runCatching { telegramClient.fetchThumbnail(chatId, messageId) }.getOrNull()
+            ?: return null
+        if (ThumbnailDimensions.isMinithumbnail(bytes)) return null
+        return bytes
     }
 
     private fun thumbnailKey(): ByteArray =
@@ -210,7 +333,7 @@ class DesktopThumbnailStore(
 
     private companion object {
         const val LINK_NOTE_LIMIT = 8L * 1024
-        const val MAX_DIMENSION = 512
-        const val IMAGE_SCALE_MODE = Image.SCALE_SMOOTH
+        const val MAX_DIMENSION = ThumbnailDimensions.MAX_DIMENSION
+        const val JPEG_QUALITY = ThumbnailDimensions.DESKTOP_JPEG_QUALITY
     }
 }

@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CutCornerShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.OfflinePin
@@ -28,13 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.novo.drive.domain.model.DriveFolder
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.theme.IplusTheme
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_content_description_available_offline
@@ -52,8 +51,7 @@ fun FolderGridItem(
     modifier: Modifier = Modifier
 ) {
     val palette = IplusTheme.palette
-    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
-    val itemShape = RoundedCornerShape(16.dp)
+    val itemShape = CraftShapes.Card
 
     val folderTint = remember(folder.name, palette) {
         val lower = folder.name.lowercase()
@@ -70,16 +68,12 @@ fun FolderGridItem(
         modifier
             .clip(itemShape)
             .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.50f))
-            .border(1.dp, palette.accentPrimary.copy(alpha = 0.60f), itemShape)
+            .border(CraftSizes.Hairline, palette.accentPrimary.copy(alpha = 0.60f), itemShape)
     } else {
         modifier
             .clip(itemShape)
-            .liquidGlassBackground(
-                shape = itemShape,
-                tintAlpha = if (isLight) 0.85f else 0.55f,
-                borderAlpha = if (isLight) 0.35f else 0.28f,
-                borderWidth = 1.dp
-            )
+            .background(palette.cardBackground)
+            .border(CraftSizes.Hairline, palette.cardBorder, itemShape)
     }
 
     Column(
@@ -97,7 +91,7 @@ fun FolderGridItem(
                 .aspectRatio(1f),
             contentAlignment = Alignment.Center
         ) {
-            val iconShape = CutCornerShape(topEnd = 12.dp, bottomStart = 12.dp)
+            val iconShape = CraftShapes.CardCompact
             Box(
                 modifier = Modifier
                     .size(64.dp)
@@ -108,10 +102,8 @@ fun FolderGridItem(
                         )
                     )
                     .border(
-                        width = 1.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(folderTint.copy(alpha = 0.40f), Color.Transparent)
-                        ),
+                        width = CraftSizes.Hairline,
+                        color = folderTint.copy(alpha = 0.40f),
                         shape = iconShape
                     ),
                 contentAlignment = Alignment.Center
@@ -124,7 +116,7 @@ fun FolderGridItem(
                 )
             }
         }
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = CraftSpacing.Sm, vertical = CraftSpacing.Xs)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = folder.name,
@@ -135,22 +127,22 @@ fun FolderGridItem(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (folder.isFavorite) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(CraftSpacing.Xs))
                     Icon(
                         imageVector = Icons.Filled.Star,
                         contentDescription = stringResource(Res.string.common_content_description_favorite),
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(CraftSpacing.Md),
                         tint = MaterialTheme.colorScheme.tertiary
                     )
                 }
                 if (folder.isAvailableOffline) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(CraftSpacing.Xs))
                     Icon(
                         imageVector = Icons.Filled.OfflinePin,
                         contentDescription = stringResource(
                             Res.string.common_content_description_available_offline
                         ),
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(CraftSpacing.Md),
                         tint = MaterialTheme.colorScheme.secondary
                     )
                 }

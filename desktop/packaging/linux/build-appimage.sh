@@ -70,7 +70,8 @@ if [ -x "$CACHE_GEN" ]; then
     "$CACHE_GEN" "$PLUGINS"
 fi
 
-install -m 755 "$HERE/AppRun" "$APPDIR/AppRun"
+tr -d '\r' < "$HERE/AppRun" > "$APPDIR/AppRun"
+chmod 755 "$APPDIR/AppRun"
 install -m 644 "$HERE/iplus-drive.desktop" "$APPDIR/iplus-drive.desktop"
 install -m 644 "$ICON" "$APPDIR/kunjodrive.png"
 install -m 644 "$ICON" "$APPDIR/.DirIcon"

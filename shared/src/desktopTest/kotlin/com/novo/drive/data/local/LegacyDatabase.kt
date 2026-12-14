@@ -13,6 +13,7 @@ import com.novo.drive.data.local.database.MIGRATION_17_18
 import com.novo.drive.data.local.database.MIGRATION_18_19
 import com.novo.drive.data.local.database.MIGRATION_19_20
 import com.novo.drive.data.local.database.MIGRATION_20_21
+import com.novo.drive.data.local.database.MIGRATION_21_22
 import com.novo.drive.data.local.database.IplusDriveDatabase
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,8 @@ fun openMigrated(file: File): IplusDriveDatabase =
             MIGRATION_17_18,
             MIGRATION_18_19,
             MIGRATION_19_20,
-            MIGRATION_20_21
+            MIGRATION_20_21,
+            MIGRATION_21_22
         )
         .setDriver(BundledSQLiteDriver())
         .setQueryCoroutineContext(Dispatchers.IO)

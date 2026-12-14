@@ -3,13 +3,16 @@ package com.novo.drive.core.transfer
 import android.app.Notification
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.novo.drive.R
 import com.novo.drive.core.common.AppNotifications
+import com.novo.drive.core.common.SafeLog
 import com.novo.drive.core.telegram.TelegramSession
 import com.novo.drive.data.local.dao.TransferDao
 import com.novo.drive.data.local.entity.TransferEntity
@@ -17,6 +20,7 @@ import com.novo.drive.domain.model.TransferState
 import com.novo.drive.domain.model.TransferType
 import com.novo.drive.domain.repository.SettingsRepository
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
@@ -34,33 +38,65 @@ class TransferQueueWorker(
     private val telegramSession: TelegramSession
 ) : CoroutineWorker(appContext, params) {
 
+    private var foregroundWarningLogged = false
+
     override suspend fun doWork(): Result {
         if (!drainer.hasRunnableWork()) return Result.success()
         if (!telegramSession.ensureReady()) return Result.retry()
         appNotifications.createChannels()
-        runCatching { setForeground(getForegroundInfo()) }
+        trySetForeground(getForegroundInfo())
 
-        val result = coroutineScope {
-            val progress = launch { showProgress() }
-            drainer.drain(
-                isStopped = { isStopped },
-                onTerminalFailure = { transfer ->
-                    if (settingsRepository.preferences.first().failureNotifications) {
-                        appNotifications.notifyFailure(
-                            title = applicationContext.getString(
-                                when (transfer.type) {
-                                    TransferType.UPLOAD,
-                                    TransferType.BACKUP -> R.string.notification_upload_failed
-
-                                    TransferType.DOWNLOAD,
-                                    TransferType.RESTORE -> R.string.notification_download_failed
-                                }
-                            ),
-                            message = transfer.displayName
-                        )
-                    }
+        val wakeLock = runCatching {
+            applicationContext.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire(WAKE_LOCK_TIMEOUT_MS)
                 }
-            ).also { progress.cancel() }
+        }.getOrNull()
+
+        val wifiLock = runCatching {
+            val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            applicationContext.applicationContext
+                .getSystemService(WifiManager::class.java)
+                ?.createWifiLock(wifiMode, WIFI_LOCK_TAG)
+                ?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+        }.getOrNull()
+
+        val result = try {
+            coroutineScope {
+                val progress = launch { showProgress() }
+                drainer.drain(
+                    isStopped = { isStopped },
+                    onTerminalFailure = { transfer ->
+                        if (settingsRepository.preferences.first().failureNotifications) {
+                            appNotifications.notifyFailure(
+                                title = applicationContext.getString(
+                                    when (transfer.type) {
+                                        TransferType.UPLOAD,
+                                        TransferType.BACKUP -> R.string.notification_upload_failed
+
+                                        TransferType.DOWNLOAD,
+                                        TransferType.RESTORE -> R.string.notification_download_failed
+                                    }
+                                ),
+                                message = transfer.displayName
+                            )
+                        }
+                    }
+                ).also { progress.cancel() }
+            }
+        } finally {
+            runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
+            runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
         }
         return when (result) {
             TransferDrainResult.COMPLETED -> Result.success()
@@ -80,7 +116,7 @@ class TransferQueueWorker(
         transferDao.observeActive(PROGRESS_ROW_LIMIT).conflate().collect { active ->
             active.forEach { seen[it.id] = it }
             progressNotification(active, seen.values)?.let { notification ->
-                runCatching { setForeground(foregroundInfo(notification)) }
+                trySetForeground(foregroundInfo(notification))
             }
             delay(PROGRESS_INTERVAL_MS.milliseconds)
         }
@@ -151,6 +187,19 @@ class TransferQueueWorker(
             )
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
+    private suspend fun trySetForeground(info: ForegroundInfo) {
+        try {
+            setForeground(info)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            if (!foregroundWarningLogged) {
+                foregroundWarningLogged = true
+                SafeLog.w(TAG, "setForeground failed (${t::class.simpleName}): ${t.message}", t)
+            }
+        }
+    }
+
     private fun foregroundInfo(notification: Notification): ForegroundInfo {
         val id = AppNotifications.NOTIFICATION_ID_TRANSFER_QUEUE
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -165,8 +214,12 @@ class TransferQueueWorker(
 
     companion object {
         const val UNIQUE_NAME = "transfer_queue"
+        private const val TAG = "TransferQueueWorker"
         private const val QUEUE_REQUEST_CODE = 3
         private const val PROGRESS_ROW_LIMIT = 1000
         private const val PROGRESS_INTERVAL_MS = 1_000L
+        private const val WAKE_LOCK_TAG = "KunjoDrive:TransferQueue"
+        private const val WIFI_LOCK_TAG = "KunjoDrive:TransferQueueWifi"
+        private const val WAKE_LOCK_TIMEOUT_MS = 6L * 60 * 60 * 1000L
     }
 }

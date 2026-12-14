@@ -3,6 +3,7 @@ package com.novo.drive.data.repository
 import com.novo.drive.core.bridge.KunjoBridge
 import com.novo.drive.core.bridge.KunjoBridgeImpl
 import com.novo.drive.core.family.FamilyAccessManager
+import com.novo.drive.core.files.ShareLinkService
 import com.novo.drive.core.ocr.OcrIndexService
 import com.novo.drive.core.stream.LocalStreamBridgeServer
 import com.novo.drive.core.telegram.TelegramSession
@@ -33,6 +34,8 @@ val repositoryModule = module {
     singleOf(::FolderMerger)
     singleOf(::IndexSnapshot)
     singleOf(::FolderStateSynchronizer)
+    singleOf(::ChannelMergeCheckpointStore)
+    singleOf(::ChannelMergeUseCase)
     singleOf(::SettingsRepositoryImpl) bind SettingsRepository::class
     singleOf(::FileRepositoryImpl) bind FileRepository::class
     singleOf(::TrashRepositoryImpl) bind TrashRepository::class
@@ -47,9 +50,18 @@ val repositoryModule = module {
     singleOf(::CacheRepositoryImpl) bind CacheRepository::class
     singleOf(::KeyBackupRepositoryImpl) bind KeyBackupRepository::class
     singleOf(::FamilyAccessManager)
-    singleOf(::KunjoAuthRepository)
+    single { KunjoAuthRepository(get(), getOrNull()) }
     singleOf(::OcrIndexService)
     singleOf(::LocalStreamBridgeServer)
+    single {
+        ShareLinkService(
+            shareFilePreparer = get(),
+            downloadWriter = get(),
+            storagePaths = get(),
+            dispatchers = get(),
+            fileImporter = getOrNull()
+        )
+    }
     single<KunjoBridge> {
         KunjoBridgeImpl(
             customMediaBridge = getOrNull(),

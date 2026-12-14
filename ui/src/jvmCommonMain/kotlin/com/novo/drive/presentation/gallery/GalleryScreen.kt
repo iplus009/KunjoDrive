@@ -6,7 +6,9 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Storage
@@ -26,6 +28,7 @@ import com.novo.drive.resources.preview_remove_favorites
 import androidx.compose.material3.SnackbarHostState
 import com.novo.drive.presentation.common.CollectSnackbarMessages
 import com.novo.drive.presentation.components.BottomBarSnackbarHost
+import com.novo.drive.presentation.components.CollectShareHost
 import com.novo.drive.presentation.components.CollectionShortcuts
 import com.novo.drive.presentation.files.FolderPickerHost
 import com.novo.drive.resources.files_move_to
@@ -64,13 +67,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.theme.IplusTheme
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.Icons
@@ -114,10 +117,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
+import com.novo.drive.domain.model.DriveFile
+import com.novo.drive.domain.model.FileCategory
+import com.novo.drive.domain.repository.FileRepository
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_actions
 import com.novo.drive.resources.common_add_favorites
@@ -132,11 +140,13 @@ import com.novo.drive.resources.common_rename_file
 import com.novo.drive.resources.common_restore_trash_emptied
 import com.novo.drive.resources.common_select_all
 import com.novo.drive.resources.common_selection_count
+import com.novo.drive.resources.common_share
 import com.novo.drive.resources.common_upload
 import com.novo.drive.resources.date_days_ago
 import com.novo.drive.resources.date_today
 import com.novo.drive.resources.date_yesterday
 import com.novo.drive.resources.gallery_albums_appear_organise_media
+import com.novo.drive.resources.gallery_load_failed
 import com.novo.drive.resources.gallery_no_albums
 import com.novo.drive.resources.gallery_no_media
 import com.novo.drive.resources.gallery_photos_videos_appear_here
@@ -145,17 +155,23 @@ import com.novo.drive.domain.model.MediaAlbum
 import com.novo.drive.domain.model.ViewMode
 import com.novo.drive.presentation.common.DayBucket
 import com.novo.drive.presentation.common.Formatters
+import com.novo.drive.presentation.common.isBengaliUi
 import com.novo.drive.presentation.common.isInitialLoad
 import com.novo.drive.presentation.components.RefreshAction
 import com.novo.drive.presentation.components.RefreshableContent
 import com.novo.drive.presentation.components.ConfirmDialog
 import com.novo.drive.presentation.components.EmptyState
+import com.novo.drive.presentation.components.ErrorState
 import androidx.compose.ui.graphics.Color
 import com.novo.drive.presentation.components.FileGridItem
+import com.novo.drive.presentation.components.FileInfoSheet
 import com.novo.drive.presentation.components.glass.GlassActionIconButton
 import com.novo.drive.presentation.components.FileListItem
 import com.novo.drive.presentation.components.LoadingState
+import com.novo.drive.presentation.components.MAX_GRID_COLUMNS
+import com.novo.drive.presentation.components.MIN_GRID_COLUMNS
 import com.novo.drive.presentation.components.RenameDialog
+import com.novo.drive.presentation.components.ShareLinkDialog
 import com.novo.drive.presentation.components.SortMenu
 import com.novo.drive.presentation.components.keyboardCollection
 import com.novo.drive.presentation.components.keyboardCollectionItem
@@ -194,24 +210,20 @@ private fun GalleryTabSelector(
     val tabs = GalleryTab.entries
     val coroutineScope = rememberCoroutineScope()
     val palette = IplusTheme.palette
-    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .height(44.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (isDark) Color(0xFF0F1523)
-                else Color(0xFFE2E8F0)
-            )
+            .padding(horizontal = CraftSpacing.Md, vertical = CraftSpacing.Xs)
+            .height(56.dp)
+            .clip(CraftShapes.Card)
+            .background(palette.surfaceColor)
             .border(
-                width = 1.dp,
-                color = if (isDark) Color(0xFF1E2536) else Color(0xFFCBD5E1),
-                shape = RoundedCornerShape(14.dp)
+                width = CraftSizes.Hairline,
+                color = palette.surfaceBorder,
+                shape = CraftShapes.Card
             )
-            .padding(3.dp)
+            .padding(CraftSpacing.Xxs)
     ) {
         val tabWidth = maxWidth / tabs.size
         val scrollPosition by remember(pagerState) {
@@ -232,15 +244,12 @@ private fun GalleryTabSelector(
                 .offset(x = indicatorOffset)
                 .width(tabWidth)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(11.dp))
-                .background(
-                    if (isDark) Color(0xFF1E2638)
-                    else Color.White
-                )
+                .clip(CraftShapes.CardCompact)
+                .background(palette.accentPrimary.copy(alpha = 0.16f))
                 .border(
-                    width = 1.dp,
-                    color = if (isDark) palette.accentPrimary.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(11.dp)
+                    width = CraftSizes.Hairline,
+                    color = palette.accentPrimary.copy(alpha = 0.50f),
+                    shape = CraftShapes.CardCompact
                 )
         )
 
@@ -254,7 +263,7 @@ private fun GalleryTabSelector(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(CraftShapes.CardCompact)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -273,9 +282,9 @@ private fun GalleryTabSelector(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         ),
                         color = if (isSelected) {
-                            if (isDark) Color.White else Color(0xFF0F172A)
+                            MaterialTheme.colorScheme.onSurface
                         } else {
-                            if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -289,6 +298,7 @@ private fun GalleryTabSelector(
 @Composable
 private fun AlbumGrid(
     albums: List<MediaAlbum>,
+    gridState: LazyGridState,
     columns: Int,
     bottomPadding: Dp,
     onOpenAlbum: (MediaAlbum) -> Unit,
@@ -303,7 +313,6 @@ private fun AlbumGrid(
         )
         return
     }
-    val gridState = rememberLazyGridState()
     val keyboard = rememberKeyboardCollection(gridState, columns)
     LazyVerticalGrid(
         state = gridState,
@@ -318,8 +327,8 @@ private fun AlbumGrid(
             top = 12.dp,
             bottom = 12.dp + bottomPadding
         ),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Sm),
+        verticalArrangement = Arrangement.spacedBy(CraftSpacing.Sm)
     ) {
         itemsIndexed(
             albums,
@@ -351,6 +360,11 @@ fun GalleryScreen(
     var confirmTrash by remember { mutableStateOf(false) }
     var showSelectionOverflow by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
+    var shareLinkTarget by remember { mutableStateOf<DriveFile?>(null) }
+    var infoTarget by remember { mutableStateOf<DriveFile?>(null) }
+    val fileRepository: FileRepository = koinInject()
+    val shareLinkScope = rememberCoroutineScope()
+    val isBn = isBengaliUi()
     val snackbarHostState = remember { SnackbarHostState() }
     val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
 
@@ -370,6 +384,7 @@ fun GalleryScreen(
     }
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+    CollectShareHost(session = viewModel.shareSession)
 
     if (showMovePicker) {
         FolderPickerHost(
@@ -412,17 +427,39 @@ fun GalleryScreen(
         )
     }
 
+    infoTarget?.let { file ->
+        FileInfoSheet(
+            file = file,
+            onDismiss = { infoTarget = null }
+        )
+    }
+
+    shareLinkTarget?.let { file ->
+        ShareLinkDialog(
+            file = file,
+            onDismiss = { shareLinkTarget = null }
+        )
+    }
+
     AppBackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
 
-    val mediaListState = rememberSaveable(state.tab, saver = LazyListState.Saver) {
-        LazyListState()
-    }
+    val listStates = mapOf(
+        GalleryTab.ALL to rememberSaveable("gallery_list_all", saver = LazyListState.Saver) { LazyListState() },
+        GalleryTab.PHOTOS to rememberSaveable("gallery_list_photos", saver = LazyListState.Saver) { LazyListState() },
+        GalleryTab.VIDEOS to rememberSaveable("gallery_list_videos", saver = LazyListState.Saver) { LazyListState() },
+        GalleryTab.ALBUMS to rememberSaveable("gallery_list_albums", saver = LazyListState.Saver) { LazyListState() }
+    )
     val allSelected by viewModel.allSelected.collectAsStateWithLifecycle()
     val previewSequence by viewModel.previewSequence.collectAsStateWithLifecycle()
-    val mediaGridState = rememberSaveable(state.tab, saver = LazyGridState.Saver) {
-        LazyGridState()
-    }
-    val scrolled = if (state.viewMode == ViewMode.LIST) mediaListState else mediaGridState
+    val gridStates = mapOf(
+        GalleryTab.ALL to rememberSaveable("gallery_grid_all", saver = LazyGridState.Saver) { LazyGridState() },
+        GalleryTab.PHOTOS to rememberSaveable("gallery_grid_photos", saver = LazyGridState.Saver) { LazyGridState() },
+        GalleryTab.VIDEOS to rememberSaveable("gallery_grid_videos", saver = LazyGridState.Saver) { LazyGridState() },
+        GalleryTab.ALBUMS to rememberSaveable("gallery_grid_albums", saver = LazyGridState.Saver) { LazyGridState() }
+    )
+    val activeListState = listStates.getValue(state.tab)
+    val activeGridState = gridStates.getValue(state.tab)
+    val scrolled = if (state.viewMode == ViewMode.LIST) activeListState else activeGridState
     val lifted by rememberToolbarLift(scrolled)
 
     Scaffold(
@@ -542,7 +579,26 @@ fun GalleryScreen(
                                 )
                             }
                             val actions = buildList {
+                                add(
+                                    MenuAction(
+                                        label = stringResource(Res.string.common_share),
+                                        icon = Icons.Filled.Share
+                                    ) { viewModel.shareSelected() }
+                                )
                                 if (state.selection.size == 1) {
+                                    add(
+                                        MenuAction(
+                                            label = if (isBn) "শেয়ার লিংক" else "Share link",
+                                            icon = Icons.Filled.Link
+                                        ) {
+                                            val targetId = state.selection.singleOrNull()
+                                            if (targetId != null) {
+                                                shareLinkScope.launch {
+                                                    shareLinkTarget = fileRepository.getFile(targetId)
+                                                }
+                                            }
+                                        }
+                                    )
                                     add(
                                         MenuAction(
                                             label = stringResource(Res.string.common_rename),
@@ -596,8 +652,8 @@ fun GalleryScreen(
                             GlassActionIconButton(
                                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                                 onClick = it,
-                                size = 38.dp,
-                                modifier = Modifier.padding(start = 6.dp),
+                                size = CraftSizes.MinTouchTarget,
+                                modifier = Modifier.padding(start = CraftSpacing.Xs),
                                 contentDescription = stringResource(Res.string.common_back)
                             )
                         }
@@ -608,8 +664,8 @@ fun GalleryScreen(
                             GlassActionIconButton(
                                 icon = Icons.AutoMirrored.Filled.Sort,
                                 onClick = { showSortMenu = true },
-                                size = 38.dp,
-                                modifier = Modifier.padding(horizontal = 4.dp),
+                                size = CraftSizes.MinTouchTarget,
+                                modifier = Modifier.padding(horizontal = CraftSpacing.Xxs),
                                 contentDescription = stringResource(Res.string.files_sort)
                             )
                             SortMenu(
@@ -671,223 +727,276 @@ fun GalleryScreen(
                 }
             }
 
-            val renderMedia: @Composable (GalleryTab) -> Unit = { targetTab ->
-                val media = remember(targetTab) { viewModel.pagedMediaFor(targetTab) }.collectAsLazyPagingItems()
-                if (state.viewMode == ViewMode.LIST) {
-                    mediaListState.rememberPosition(viewModel.listPosition, media.itemCount)
-                } else {
-                    mediaGridState.rememberPosition(viewModel.listPosition, media.itemCount)
-                }
-                val mediaIdAt: (Int) -> String? = { index ->
-                    (media.peek(index) as? GalleryListItem.Media)?.file?.id
-                }
-                val listDragSelect = rememberDragSelect(
-                    listState = mediaListState,
-                    onStart = viewModel::startRangeSelection,
-                    onRange = { range ->
-                        viewModel.extendRangeSelection(range.mapNotNull(mediaIdAt))
-                    },
-                    onEnd = viewModel::endRangeSelection
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val mediaColumns = resolveGalleryColumns(
+                    maxWidth = maxWidth,
+                    preferredColumns = state.gridSize,
+                    minTileWidth = MEDIA_TILE_MIN_WIDTH
                 )
-                val gridDragSelect = rememberDragSelect(
-                    gridState = mediaGridState,
-                    onStart = viewModel::startRangeSelection,
-                    onRange = { range ->
-                        viewModel.extendRangeSelection(range.mapNotNull(mediaIdAt))
-                    },
-                    onEnd = viewModel::endRangeSelection
+                val albumColumns = resolveGalleryColumns(
+                    maxWidth = maxWidth,
+                    preferredColumns = state.albumGridSize,
+                    minTileWidth = ALBUM_TILE_MIN_WIDTH
                 )
-                val isMedia: (Int) -> Boolean = { index ->
-                    index < media.itemCount && media.peek(index) is GalleryListItem.Media
-                }
-                val listKeyboard = rememberKeyboardCollection(mediaListState, isItem = isMedia)
-                val gridKeyboard = rememberKeyboardCollection(mediaGridState, state.gridSize, isMedia)
-                val selectIfNone: (Int) -> Unit = { index ->
-                    if (!state.selectionMode) mediaIdAt(index)?.let(viewModel::toggleSelection)
-                }
-                val shortcuts = CollectionShortcuts(
-                    onToggleSelect = { index -> mediaIdAt(index)?.let(viewModel::toggleSelection) },
-                    onSelectAll = viewModel::selectAll,
-                    onDelete = { index ->
-                        selectIfNone(index)
-                        if (viewModel.hasSelection()) confirmTrash = true
-                    },
-                    onRename = { index -> mediaIdAt(index)?.let(viewModel::requestRename) },
-                    onCut = { index ->
-                        selectIfNone(index)
-                        viewModel.cutSelected()
-                    },
-                    onBack = onBack,
-                    onClear = if (state.selectionMode) viewModel::clearSelection else null
-                )
-                RefreshableContent(
-                    isRefreshing = refreshing,
-                    onRefresh = viewModel::refresh,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    when {
-                        media.isInitialLoad || !state.loaded -> LoadingState()
 
-                        media.itemCount == 0 -> EmptyState(
-                            icon = Icons.Outlined.Photo,
-                            title = stringResource(Res.string.gallery_no_media),
-                            description = stringResource(Res.string.gallery_photos_videos_appear_here)
+                val renderMedia: @Composable (GalleryTab) -> Unit = { targetTab ->
+                    val tabListState = listStates.getValue(targetTab)
+                    val tabGridState = gridStates.getValue(targetTab)
+                    val tabPreviewSequence = remember(previewSequence, targetTab) {
+                        previewSequence.copy(
+                            categories = when (targetTab) {
+                                GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
+                                GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
+                                else -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
+                            }
                         )
+                    }
+                    val media = remember(targetTab) { viewModel.pagedMediaFor(targetTab) }.collectAsLazyPagingItems()
+                    if (targetTab == state.tab) {
+                        if (state.viewMode == ViewMode.LIST) {
+                            tabListState.rememberPosition(viewModel.listPosition, media.itemCount)
+                        } else {
+                            tabGridState.rememberPosition(viewModel.listPosition, media.itemCount)
+                        }
+                    }
+                    val mediaIdAt: (Int) -> String? = { index ->
+                        (media.peek(index) as? GalleryListItem.Media)?.file?.id
+                    }
+                    val listDragSelect = rememberDragSelect(
+                        listState = tabListState,
+                        onStart = viewModel::startRangeSelection,
+                        onRange = { range ->
+                            viewModel.extendRangeSelection(range.mapNotNull(mediaIdAt))
+                        },
+                        onEnd = viewModel::endRangeSelection
+                    )
+                    val gridDragSelect = rememberDragSelect(
+                        gridState = tabGridState,
+                        onStart = viewModel::startRangeSelection,
+                        onRange = { range ->
+                            viewModel.extendRangeSelection(range.mapNotNull(mediaIdAt))
+                        },
+                        onEnd = viewModel::endRangeSelection
+                    )
+                    val isMedia: (Int) -> Boolean = { index ->
+                        index < media.itemCount && media.peek(index) is GalleryListItem.Media
+                    }
+                    val listKeyboard = rememberKeyboardCollection(tabListState, isItem = isMedia)
+                    val gridKeyboard = rememberKeyboardCollection(tabGridState, mediaColumns, isMedia)
+                    val selectIfNone: (Int) -> Unit = { index ->
+                        if (!state.selectionMode) mediaIdAt(index)?.let(viewModel::toggleSelection)
+                    }
+                    val shortcuts = CollectionShortcuts(
+                        onToggleSelect = { index -> mediaIdAt(index)?.let(viewModel::toggleSelection) },
+                        onSelectAll = viewModel::selectAll,
+                        onDelete = { index ->
+                            selectIfNone(index)
+                            if (viewModel.hasSelection()) confirmTrash = true
+                        },
+                        onRename = { index -> mediaIdAt(index)?.let(viewModel::requestRename) },
+                        onCut = { index ->
+                            selectIfNone(index)
+                            viewModel.cutSelected()
+                        },
+                        onBack = onBack,
+                        onClear = if (state.selectionMode) viewModel::clearSelection else null
+                    )
+                    RefreshableContent(
+                        isRefreshing = refreshing,
+                        onRefresh = viewModel::refresh,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        val refreshError = media.loadState.refresh as? LoadState.Error
+                        when {
+                            media.isInitialLoad || !state.loaded -> LoadingState()
 
-                        state.viewMode == ViewMode.LIST -> LazyColumn(
-                            state = mediaListState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .keyboardCollection(listKeyboard, media.itemCount, shortcuts)
-                                .pinchZoom(
-                                    onZoomIn = viewModel::zoomIn,
-                                    onZoomOut = viewModel::zoomOut
-                                )
-                                .then(listDragSelect),
-                            contentPadding = PaddingValues(
-                                start = 8.dp,
-                                end = 8.dp,
-                                top = 8.dp,
-                                bottom = 36.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current
+                            refreshError != null && media.itemCount == 0 -> ErrorState(
+                                message = refreshError.error.localizedMessage?.takeIf { it.isNotBlank() }
+                                    ?: stringResource(Res.string.gallery_load_failed),
+                                onRetry = { media.retry() }
                             )
-                        ) {
-                            items(
-                                count = media.itemCount,
-                                key = media.itemKey { it.key }
-                            ) { index ->
-                                when (val item = media[index]) {
-                                    is GalleryListItem.DayHeader -> DayHeaderRow(
-                                        dayStartMillis = item.dayStartMillis,
-                                        modifier = Modifier.animateItem()
+
+                            media.itemCount == 0 -> EmptyState(
+                                icon = Icons.Outlined.Photo,
+                                title = stringResource(Res.string.gallery_no_media),
+                                description = stringResource(Res.string.gallery_photos_videos_appear_here)
+                            )
+
+                            state.viewMode == ViewMode.LIST -> LazyColumn(
+                                state = tabListState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .keyboardCollection(listKeyboard, media.itemCount, shortcuts)
+                                    .pinchZoom(
+                                        onZoomIn = viewModel::zoomIn,
+                                        onZoomOut = viewModel::zoomOut
                                     )
-
-                                    is GalleryListItem.Media -> {
-                                        val file = item.file
-                                        FileListItem(
-                                            file = file,
-                                            selected = file.id in state.selection,
-                                            selectionMode = state.selectionMode,
-                                            onClick = {
-                                                if (state.selectionMode) {
-                                                    viewModel.toggleSelection(file.id)
-                                                } else {
-                                                    onOpenFile(file.id, previewSequence)
-                                                }
-                                            },
-                                            onLongClick = { viewModel.toggleSelection(file.id) },
-                                            modifier = Modifier
-                                                .keyboardCollectionItem(listKeyboard, index)
-                                                .animateItem()
+                                    .then(listDragSelect),
+                                contentPadding = PaddingValues(
+                                    start = 8.dp,
+                                    end = 8.dp,
+                                    top = 8.dp,
+                                    bottom = 36.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current
+                                )
+                            ) {
+                                items(
+                                    count = media.itemCount,
+                                    key = media.itemKey { it.key }
+                                ) { index ->
+                                    when (val item = media[index]) {
+                                        is GalleryListItem.DayHeader -> DayHeaderRow(
+                                            dayStartMillis = item.dayStartMillis,
+                                            modifier = Modifier.animateItem()
                                         )
-                                    }
 
-                                    null -> Unit
+                                        is GalleryListItem.Media -> {
+                                            val file = item.file
+                                            FileListItem(
+                                                file = file,
+                                                selected = file.id in state.selection,
+                                                selectionMode = state.selectionMode,
+                                                onClick = {
+                                                    if (state.selectionMode) {
+                                                        viewModel.toggleSelection(file.id)
+                                                    } else {
+                                                        onOpenFile(file.id, tabPreviewSequence)
+                                                    }
+                                                },
+                                                onLongClick = { viewModel.toggleSelection(file.id) },
+                                                onMoreClick = { infoTarget = file },
+                                                modifier = Modifier
+                                                    .keyboardCollectionItem(listKeyboard, index)
+                                                    .animateItem()
+                                            )
+                                        }
+
+                                        null -> Unit
+                                    }
                                 }
                             }
-                        }
 
-                        else -> LazyVerticalGrid(
-                            state = mediaGridState,
-                            columns = GridCells.Fixed(state.gridSize),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .keyboardCollection(gridKeyboard, media.itemCount, shortcuts)
-                                .pinchZoom(
-                                    onZoomIn = viewModel::zoomIn,
-                                    onZoomOut = viewModel::zoomOut
-                                )
-                                .then(gridDragSelect),
-                            contentPadding = PaddingValues(
-                                start = 12.dp,
-                                end = 12.dp,
-                                top = 12.dp,
-                                bottom = 36.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(
-                                count = media.itemCount,
-                                key = media.itemKey { it.key },
-                                span = { index ->
-                                    if (media.peek(index) is GalleryListItem.DayHeader) {
-                                        GridItemSpan(maxLineSpan)
-                                    } else {
-                                        GridItemSpan(1)
-                                    }
-                                }
-                            ) { index ->
-                                when (val item = media[index]) {
-                                    is GalleryListItem.DayHeader -> DayHeaderRow(
-                                        dayStartMillis = item.dayStartMillis,
-                                        modifier = Modifier.animateItem()
+                            else -> LazyVerticalGrid(
+                                state = tabGridState,
+                                columns = GridCells.Fixed(mediaColumns),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .keyboardCollection(gridKeyboard, media.itemCount, shortcuts)
+                                    .pinchZoom(
+                                        onZoomIn = viewModel::zoomIn,
+                                        onZoomOut = viewModel::zoomOut
                                     )
-
-                                    is GalleryListItem.Media -> {
-                                        val file = item.file
-                                        FileGridItem(
-                                            file = file,
-                                            selected = file.id in state.selection,
-                                            compact = true,
-                                            onClick = {
-                                                if (state.selectionMode) {
-                                                    viewModel.toggleSelection(file.id)
-                                                } else {
-                                                    onOpenFile(file.id, previewSequence)
-                                                }
-                                            },
-                                            onLongClick = { viewModel.toggleSelection(file.id) },
-                                            modifier = Modifier
-                                                .keyboardCollectionItem(gridKeyboard, index)
-                                                .animateItem()
-                                        )
+                                    .then(gridDragSelect),
+                                contentPadding = PaddingValues(
+                                    start = 12.dp,
+                                    end = 12.dp,
+                                    top = 12.dp,
+                                    bottom = 36.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Xs),
+                                verticalArrangement = Arrangement.spacedBy(CraftSpacing.Xs)
+                            ) {
+                                items(
+                                    count = media.itemCount,
+                                    key = media.itemKey { it.key },
+                                    span = { index ->
+                                        if (media.peek(index) is GalleryListItem.DayHeader) {
+                                            GridItemSpan(maxLineSpan)
+                                        } else {
+                                            GridItemSpan(1)
+                                        }
                                     }
+                                ) { index ->
+                                    when (val item = media[index]) {
+                                        is GalleryListItem.DayHeader -> DayHeaderRow(
+                                            dayStartMillis = item.dayStartMillis,
+                                            modifier = Modifier.animateItem()
+                                        )
 
-                                    null -> Unit
+                                        is GalleryListItem.Media -> {
+                                            val file = item.file
+                                            FileGridItem(
+                                                file = file,
+                                                selected = file.id in state.selection,
+                                                compact = true,
+                                                onClick = {
+                                                    if (state.selectionMode) {
+                                                        viewModel.toggleSelection(file.id)
+                                                    } else {
+                                                        onOpenFile(file.id, tabPreviewSequence)
+                                                    }
+                                                },
+                                                onLongClick = { viewModel.toggleSelection(file.id) },
+                                                modifier = Modifier
+                                                    .keyboardCollectionItem(gridKeyboard, index)
+                                                    .animateItem()
+                                            )
+                                        }
+
+                                        null -> Unit
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            if (!state.isAlbumView) {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    when (GalleryTab.entries.getOrNull(page)) {
-                        GalleryTab.ALBUMS -> {
-                            if (!state.loaded) {
-                                LoadingState()
-                            } else {
-                                AlbumGrid(
-                                    albums = state.albums,
-                                    columns = state.albumGridSize,
-                                    bottomPadding = 36.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current,
-                                    onOpenAlbum = onOpenAlbum,
-                                    onZoomIn = viewModel::zoomAlbumsIn,
-                                    onZoomOut = viewModel::zoomAlbumsOut
-                                )
+                if (!state.isAlbumView) {
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        when (GalleryTab.entries.getOrNull(page)) {
+                            GalleryTab.ALBUMS -> {
+                                if (!state.loaded) {
+                                    LoadingState()
+                                } else {
+                                    AlbumGrid(
+                                        albums = state.albums,
+                                        gridState = gridStates.getValue(GalleryTab.ALBUMS),
+                                        columns = albumColumns,
+                                        bottomPadding = 36.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current,
+                                        onOpenAlbum = onOpenAlbum,
+                                        onZoomIn = viewModel::zoomAlbumsIn,
+                                        onZoomOut = viewModel::zoomAlbumsOut
+                                    )
+                                }
                             }
+                            GalleryTab.PHOTOS -> key(GalleryTab.PHOTOS) {
+                                renderMedia(GalleryTab.PHOTOS)
+                            }
+                            GalleryTab.VIDEOS -> key(GalleryTab.VIDEOS) {
+                                renderMedia(GalleryTab.VIDEOS)
+                            }
+                            GalleryTab.ALL -> key(GalleryTab.ALL) {
+                                renderMedia(GalleryTab.ALL)
+                            }
+                            null -> Unit
                         }
-                        GalleryTab.PHOTOS -> key(GalleryTab.PHOTOS) {
-                            renderMedia(GalleryTab.PHOTOS)
-                        }
-                        GalleryTab.VIDEOS -> key(GalleryTab.VIDEOS) {
-                            renderMedia(GalleryTab.VIDEOS)
-                        }
-                        GalleryTab.ALL -> key(GalleryTab.ALL) {
-                            renderMedia(GalleryTab.ALL)
-                        }
-                        null -> Unit
                     }
+                } else {
+                    key(state.tab) { renderMedia(state.tab) }
                 }
-            } else {
-                key(state.tab) { renderMedia(state.tab) }
             }
         }
     }
 }
 
+internal fun resolveGalleryColumns(
+    maxWidth: Dp,
+    preferredColumns: Int,
+    minTileWidth: Dp = MEDIA_TILE_MIN_WIDTH
+): Int {
+    val clamped = preferredColumns.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
+    if (maxWidth < WIDE_VIEWPORT_BREAKPOINT) return clamped
+    val defaultFit = (maxWidth / minTileWidth).toInt().coerceIn(MIN_GRID_COLUMNS, MAX_ADAPTIVE_COLUMNS)
+    val zoomDelta = clamped - DEFAULT_GRID_COLUMNS
+    return (defaultFit + zoomDelta).coerceIn(MIN_GRID_COLUMNS, MAX_ADAPTIVE_COLUMNS)
+}
+
 private const val TAB_SCROLL_THRESHOLD = 6f
+private const val DEFAULT_GRID_COLUMNS = 3
+private const val MAX_ADAPTIVE_COLUMNS = 10
+private val WIDE_VIEWPORT_BREAKPOINT = 600.dp
+private val MEDIA_TILE_MIN_WIDTH = 160.dp
+private val ALBUM_TILE_MIN_WIDTH = 184.dp

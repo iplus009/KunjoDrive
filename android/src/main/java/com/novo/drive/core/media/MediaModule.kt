@@ -19,12 +19,16 @@ val mediaModule = module {
         ImageLoader.Builder(androidContext())
             .components {
                 add(ThumbnailFetcherFactory(get<ThumbnailStore>()))
-                add(Keyer<ThumbnailModel> { data, _: Options -> thumbnailCacheKey(data.fileId) })
+                add(Keyer<ThumbnailModel> { data, _: Options ->
+                    thumbnailCacheKey(data.fileId, data.bucket)
+                })
             }
             .crossfade(true)
             .build()
     }
-    singleOf(::AndroidThumbnailStore) bind ThumbnailStore::class
+    single<ThumbnailStore> {
+        AndroidThumbnailStore(androidContext(), get(), get(), get(), get(), get(), get())
+    }
     singleOf(::AndroidMediaMetadataExtractor) bind MediaMetadataExtractor::class
     factoryOf(::TelegramDataSourceFactory)
     single<ThumbnailMemoryCache> { CoilThumbnailMemoryCache(get()) }

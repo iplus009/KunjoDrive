@@ -2,6 +2,7 @@ package com.novo.drive.presentation.files
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Key
@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -39,16 +38,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.components.custom.KunjoCapsuleSwitch
 import com.novo.drive.presentation.components.custom.KunjoSteppedSlider
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
 import com.novo.drive.presentation.theme.LocalIplusPalette
+import kotlin.math.roundToInt
 
 /**
  * iPlus Protected AES-256 ZIP Creator & Extractor Sheet.
@@ -70,20 +71,19 @@ fun IplusProtectedZipSheet(
     var isPasswordVisible by remember { mutableStateOf(false) }
     var enableAes256 by remember { mutableStateOf(true) }
     var compressionLevel by remember { mutableFloatStateOf(1f) } // 0=Store, 1=Normal, 2=Max
-    var isCompressing by remember { mutableStateOf(false) }
 
-    val canProceed = !isCompressing && zipName.trim().isNotBlank() && (!enableAes256 || password.isNotBlank())
+    val canProceed = zipName.trim().isNotBlank() && (!enableAes256 || password.isNotBlank())
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color(0xFF0F131A)
+        containerColor = palette.surfaceColor
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = CraftSpacing.Xl, vertical = CraftSpacing.Md),
+            verticalArrangement = Arrangement.spacedBy(CraftSpacing.Md)
         ) {
             // Header
             Row(
@@ -101,7 +101,7 @@ fun IplusProtectedZipSheet(
                         imageVector = Icons.Filled.FolderZip,
                         contentDescription = null,
                         tint = palette.accentPrimary,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(CraftSizes.IconLg)
                     )
                 }
                 Column {
@@ -109,12 +109,12 @@ fun IplusProtectedZipSheet(
                         text = if (isBn) "সুরক্ষিত জিপ তৈরি করুন · Protected ZIP" else "Create Protected ZIP",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (isBn) "$targetCount টি ফাইল সুরক্ষিত এনক্রিপ্টেড আর্কাইভে প্যাক হবে" else "$targetCount file(s) will be packed into an encrypted archive",
                         fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -141,7 +141,7 @@ fun IplusProtectedZipSheet(
                             Icon(
                                 imageVector = if (isPasswordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
                                 contentDescription = "Toggle password",
-                                tint = Color.White.copy(alpha = 0.7f)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     },
@@ -160,12 +160,12 @@ fun IplusProtectedZipSheet(
                         text = if (isBn) "AES-256 মিলিটারি গ্রেড এনক্রিপশন" else "AES-256 Military-Grade Encryption",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (isBn) "পাসওয়ার্ড ছাড়া এই জিপটি কেউ খুলতে বা প্রিভিউ করতে পারবে না" else "Nobody can open or preview this ZIP without the password",
                         fontSize = 10.sp,
-                        color = Color.White.copy(alpha = 0.60f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -184,10 +184,10 @@ fun IplusProtectedZipSheet(
                     Text(
                         text = if (isBn) "কম্প্রেশন লেভেল:" else "Compression level:",
                         fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.8f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = when (compressionLevel.toInt()) {
+                        text = when (compressionLevel.roundToInt()) {
                             0 -> if (isBn) "ফাস্ট স্টোর (0% No-Compress)" else "Fast Store (0% No-Compress)"
                             1 -> if (isBn) "স্ট্যান্ডার্ড নরমাল (ব্যালেন্সড)" else "Standard Normal (Balanced)"
                             else -> if (isBn) "ম্যাক্সিমাম আল্ট্রা (সর্বোচ্চ ছোট সাইজ)" else "Maximum Ultra (Smallest Size)"
@@ -200,41 +200,26 @@ fun IplusProtectedZipSheet(
                 KunjoSteppedSlider(
                     value = compressionLevel,
                     onValueChange = { compressionLevel = it },
-                    steps = 2,
+                    steps = 1,
                     valueRange = 0f..2f
                 )
             }
 
-            if (isCompressing) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = palette.accentPrimary
-                )
-            }
-
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(CraftSpacing.Xxs))
 
             // Action Button
-            val buttonShape = RoundedCornerShape(16.dp)
+            val buttonShape = CraftShapes.Card
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(buttonShape)
-                    .liquidGlassBackground(
-                        shape = buttonShape,
-                        tintAlpha = 0.85f,
-                        borderAlpha = 0.60f,
-                        borderWidth = 1.dp
-                    )
+                    .background(palette.cardBackground)
+                    .border(CraftSizes.Hairline, palette.cardBorder, buttonShape)
                     .clickable(enabled = canProceed) {
-                        isCompressing = true
-                        onCreateZip(zipName, password, enableAes256, compressionLevel.toInt())
+                        onCreateZip(zipName, password, enableAes256, compressionLevel.roundToInt())
                         onDismiss()
                     }
-                    .padding(vertical = 14.dp),
+                    .padding(vertical = CraftSpacing.Md),
                 contentAlignment = Alignment.Center
             ) {
                 Row(
@@ -244,8 +229,8 @@ fun IplusProtectedZipSheet(
                     Icon(
                         imageVector = Icons.Filled.Lock,
                         contentDescription = null,
-                        tint = if (canProceed) palette.accentPrimary else Color.White.copy(alpha = 0.4f),
-                        modifier = Modifier.size(18.dp)
+                        tint = if (canProceed) palette.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(CraftSizes.IconSm)
                     )
                     Text(
                         text = if (!canProceed) {
@@ -255,11 +240,11 @@ fun IplusProtectedZipSheet(
                         },
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = if (canProceed) palette.accentPrimary else Color.White.copy(alpha = 0.4f)
+                        color = if (canProceed) palette.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(CraftSpacing.Xs))
         }
     }
 }

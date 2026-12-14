@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -109,21 +112,27 @@ fun IplusTrackPickerSheet(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
         )
-        if (offLabel != null) {
-            TrackRow(
-                label = offLabel,
-                detail = null,
-                selected = offSelected,
-                onClick = onSelectOff
-            )
-        }
-        tracks.forEach { track ->
-            TrackRow(
-                label = track.label,
-                detail = if (track.supported) null else unsupported,
-                selected = track.selected,
-                onClick = { onSelect(track) }
-            )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        ) {
+            if (offLabel != null) {
+                TrackRow(
+                    label = offLabel,
+                    detail = null,
+                    selected = offSelected,
+                    onClick = onSelectOff
+                )
+            }
+            tracks.forEach { track ->
+                TrackRow(
+                    label = track.label,
+                    detail = if (track.supported) null else unsupported,
+                    selected = track.selected,
+                    onClick = { onSelect(track) }
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -143,6 +152,7 @@ private fun TrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 24.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically

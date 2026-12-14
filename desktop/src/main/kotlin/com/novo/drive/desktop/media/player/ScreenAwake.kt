@@ -37,7 +37,7 @@ object ScreenAwake {
             listOf(
                 "systemd-inhibit",
                 "--what=idle",
-                "--who=NovoDrive",
+                "--who=KunjoDrive",
                 "--why=Video playback",
                 "--mode=block",
                 "sleep",

@@ -77,7 +77,7 @@ class TransferRepositoryImpl(
      */
     override suspend fun enqueuePendingUploads(): AppResult<Int> {
         val prefs = settingsRepository.preferences.first()
-        if (prefs.kunjoAccountType.equals("SUB", ignoreCase = true) || !prefs.kunjoCanUpload) {
+        if (!prefs.isFamilyMember && (prefs.kunjoAccountType.equals("SUB", ignoreCase = true) || !prefs.kunjoCanUpload)) {
             return AppResult.Success(0)
         }
         val chatId = prefs.storageChatId
@@ -86,7 +86,7 @@ class TransferRepositoryImpl(
         val requeue = mutableListOf<String>()
         if (orphaned.isNotEmpty()) {
             val phantoms = mutableListOf<String>()
-            fileDao.byIds(orphaned).forEach { entity ->
+            orphaned.chunked(SQL_BATCH).flatMap { fileDao.byIds(it) }.forEach { entity ->
                 val exists = entity.localPath?.let { File(it).exists() } == true
                 when {
                     exists -> requeue.add(entity.id)
@@ -95,11 +95,11 @@ class TransferRepositoryImpl(
                 }
             }
             if (requeue.isNotEmpty()) {
-                fileDao.setBackupStates(requeue, BackupState.NONE)
+                requeue.chunked(SQL_BATCH).forEach { fileDao.setBackupStates(it, BackupState.NONE) }
             }
             if (phantoms.isNotEmpty()) {
                 SafeLog.w(TAG, "Dropping ${phantoms.size} queued records with no bytes left")
-                fileDao.deleteByIds(phantoms)
+                phantoms.chunked(SQL_BATCH).forEach { fileDao.deleteByIds(it) }
             }
         }
         return AppResult.Success(
@@ -119,7 +119,7 @@ class TransferRepositoryImpl(
             )
         }
         return enqueueLock.withLock {
-            transferDao.unfinishedIdsForFiles(listOf(fileId)).firstOrNull()
+            transferDao.unfinishedIdsForFilesOfTypes(listOf(fileId), DOWNLOAD_TYPES).firstOrNull()
                 ?.let { return@withLock AppResult.Success(it) }
             insertTransfer(
                 entity.id,
@@ -156,15 +156,17 @@ class TransferRepositoryImpl(
         val limits = currentLimits()
         val prefs = settingsRepository.preferences.first()
         if (type != TransferType.DOWNLOAD &&
+            !prefs.isFamilyMember &&
             (prefs.kunjoAccountType.equals("SUB", ignoreCase = true) || !prefs.kunjoCanUpload)
         ) {
             return 0
         }
         val availableBytes = storageInspector.availableBytes()
+        val matchTypes = if (type == TransferType.DOWNLOAD) DOWNLOAD_TYPES else UPLOAD_TYPES
         var queued = 0
 
         for (chunk in fileIds.chunked(SQL_BATCH)) enqueueLock.withLock {
-            val alreadyQueued = transferDao.unfinishedFileIds(chunk).toSet()
+            val alreadyQueued = transferDao.unfinishedFileIdsOfTypes(chunk, matchTypes).toSet()
             if (sessionId != null && alreadyQueued.isNotEmpty()) {
                 transferDao.adoptIntoSession(alreadyQueued.toList(), sessionId)
             }
@@ -223,6 +225,7 @@ class TransferRepositoryImpl(
         val entity = fileDao.byId(fileId) ?: return AppResult.Failure(AppError.NotFound)
         val prefs = settingsRepository.preferences.first()
         if (type != TransferType.DOWNLOAD &&
+            !prefs.isFamilyMember &&
             (prefs.kunjoAccountType.equals("SUB", ignoreCase = true) || !prefs.kunjoCanUpload)
         ) {
             return AppResult.Failure(
@@ -238,7 +241,8 @@ class TransferRepositoryImpl(
         if (entity.localPath == null) {
             return AppResult.Failure(AppError.NoLocalCopy)
         }
-        transferDao.unfinishedIdsForFiles(listOf(fileId)).firstOrNull()
+        val matchTypes = if (type == TransferType.DOWNLOAD) DOWNLOAD_TYPES else UPLOAD_TYPES
+        transferDao.unfinishedIdsForFilesOfTypes(listOf(fileId), matchTypes).firstOrNull()
             ?.let { return AppResult.Success(it) }
 
 
@@ -257,7 +261,7 @@ class TransferRepositoryImpl(
         )?.let { return AppResult.Failure(it) }
 
         return enqueueLock.withLock {
-            transferDao.unfinishedIdsForFiles(listOf(fileId)).firstOrNull()
+            transferDao.unfinishedIdsForFilesOfTypes(listOf(fileId), matchTypes).firstOrNull()
                 ?.let { return@withLock AppResult.Success(it) }
             fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.QUEUED)
             insertTransfer(
@@ -359,14 +363,34 @@ class TransferRepositoryImpl(
     override suspend fun retry(id: String) {
         val transfer = transferDao.byId(id) ?: return
         if (transfer.state == TransferState.FAILED || transfer.state == TransferState.CANCELLED) {
+            val fileId = transfer.fileId
+            if (fileId != null && fileDao.byId(fileId) == null) {
+                transferDao.deleteByIds(listOf(id))
+                backupSessionTracker.refresh(transfer.backupSessionId)
+                return
+            }
+            if (transfer.type != TransferType.DOWNLOAD) {
+                val prefs = settingsRepository.preferences.first()
+                if (!prefs.isFamilyMember &&
+                    (prefs.kunjoAccountType.equals("SUB", ignoreCase = true) || !prefs.kunjoCanUpload)
+                ) {
+                    return
+                }
+                fileId?.let { fileDao.setBackupStateIfLocalOnly(it, BackupState.QUEUED) }
+            }
             transferDao.upsert(
                 transfer.copy(
                     state = TransferState.QUEUED,
                     transferredBytes = 0,
+                    speedBytesPerSecond = 0,
+                    stage = null,
+                    telegramFileId = null,
                     errorMessage = null,
+                    completedAt = null,
                     updatedAt = System.currentTimeMillis()
                 )
             )
+            backupSessionTracker.refresh(transfer.backupSessionId)
             kickWorker()
         }
     }
@@ -379,6 +403,10 @@ class TransferRepositoryImpl(
     override suspend fun recoverOrphanedTransfers() {
         transferDao.requeueRunning()
         syncFileStates()
+        kickWorker()
+    }
+
+    internal suspend fun kickQueue() {
         kickWorker()
     }
 
@@ -405,5 +433,7 @@ class TransferRepositoryImpl(
         private const val TAG = "TransferRepository"
         private const val STORAGE_MARGIN = 100L * 1024 * 1024
         private const val SQL_BATCH = 500
+        private val UPLOAD_TYPES = listOf(TransferType.UPLOAD, TransferType.BACKUP)
+        private val DOWNLOAD_TYPES = listOf(TransferType.DOWNLOAD)
     }
 }

@@ -118,8 +118,12 @@ class SyncRepositoryImpl(
         }
 
     private suspend fun forgetChat(chatId: Long) {
-        val removed = fileDao.deleteRemoteOnlyInChat(chatId)
-        val detached = fileDao.detachChat(chatId)
+        val (removed, detached) = database.inImmediateTransaction {
+            fileDao.deleteFilePartsForChat(chatId)
+            val removed = fileDao.deleteRemoteOnlyInChat(chatId)
+            val detached = fileDao.detachChat(chatId)
+            removed to detached
+        }
         SafeLog.d(TAG, "Storage chat changed: dropped $removed, detached $detached")
     }
 
@@ -137,11 +141,11 @@ class SyncRepositoryImpl(
 
         var fromSnapshot = 0
         if (!incremental) {
-            if (folderDao.pendingPublishCount() > 0) publishScheduler.kick()
+            if (folderDao.pendingPublishCount(chatId) > 0) publishScheduler.kick()
             runCatching { folderStateSynchronizer.pull() }
                 .onFailure { SafeLog.w(TAG, "Folder state pull failed", it) }
             folderMerger.mergeDuplicates(chatId)
-            if (folderDao.pendingPublishCount() > 0) publishScheduler.kick()
+            if (folderDao.pendingPublishCount(chatId) > 0) publishScheduler.kick()
             if (fileDao.fileCount(chatId) == 0) fromSnapshot = applySnapshot(chatId, quiet)
         }
 
@@ -162,6 +166,7 @@ class SyncRepositoryImpl(
         val snapshots = mutableListOf<RemoteDocument>()
         var fromMessageId = 0L
         var pages = 0
+        var exhausted = false
 
         while (pages++ < MAX_PAGES) {
             val page = try {
@@ -174,7 +179,10 @@ class SyncRepositoryImpl(
                 throw e
             }
             SafeLog.d(TAG, "Sync page ${page.documents.size} documents")
-            if (page.documents.isEmpty() && page.nextFromMessageId == 0L) break
+            if (page.documents.isEmpty() && page.nextFromMessageId == 0L) {
+                exhausted = true
+                break
+            }
 
             var reachedKnown = false
             val known = existingForPage(page.documents)
@@ -212,16 +220,19 @@ class SyncRepositoryImpl(
                     partial = true
                 )
             }
-            if (page.nextFromMessageId == 0L) break
+            if (page.nextFromMessageId == 0L || page.nextFromMessageId == fromMessageId) {
+                exhausted = true
+                break
+            }
             fromMessageId = page.nextFromMessageId
         }
 
         if (captionRepairsQueued.size > repairsBefore) publishScheduler.kick()
         val result = finishSync(
             chatId, seenMessageIds, mappedBeforeScan, inserted, updated, locked,
-            partial = incremental
+            partial = incremental || !exhausted
         )
-        if (!incremental) {
+        if (!incremental && exhausted) {
             runCatching { indexSnapshot.refresh(chatId, channelDocuments, snapshots) }
                 .onFailure { SafeLog.w(TAG, "Index snapshot refresh failed", it) }
         }
@@ -283,9 +294,25 @@ class SyncRepositoryImpl(
         database.inImmediateTransaction {
             val (orphaned, localOnly) = stale.partition { it.localPath == null }
             if (orphaned.isNotEmpty()) {
-                fileDao.deleteByIds(orphaned.map { it.id })
+                val backupDao = database.backupDao()
+                val thumbnailDao = database.thumbnailDao()
+                val ocrTextDao = database.ocrTextDao()
+                val cacheDao = database.cacheDao()
+                orphaned.map { it.id }.chunked(SQL_BATCH).forEach { chunk ->
+                    ocrTextDao.deleteByFileIds(chunk)
+                    cacheDao.deleteByFileIds(chunk)
+                    filePartDao.deleteFor(chunk)
+                    backupDao.deleteRecordsForFiles(chunk)
+                    chunk.forEach { thumbnailDao.delete(it) }
+                    fileDao.deleteByIds(chunk)
+                }
             }
-            localOnly.forEach { entity -> fileDao.detachRemote(entity.id) }
+            if (localOnly.isNotEmpty()) {
+                localOnly.map { it.id }.chunked(SQL_BATCH).forEach { chunk ->
+                    filePartDao.deleteFor(chunk)
+                    chunk.forEach { fileDao.detachRemote(it) }
+                }
+            }
         }
         return stale.size
     }
@@ -320,7 +347,7 @@ class SyncRepositoryImpl(
             if (documents.any { it.isFolderState() }) {
                 runCatching { folderStateSynchronizer.pull() }
                     .onFailure { SafeLog.w(TAG, "Folder state pull failed", it) }
-                if (folderDao.pendingPublishCount() > 0) publishScheduler.kick()
+                if (folderDao.pendingPublishCount(chatId) > 0) publishScheduler.kick()
             }
 
             val files = documents.filter {
@@ -368,24 +395,29 @@ class SyncRepositoryImpl(
         val fileIds = manifests.values.mapNotNull { it?.fileId }.distinct()
         val uniqueIds = documents.map { it.uniqueFileId }.distinct()
         val byId = if (fileIds.isEmpty()) {
-            emptyMap()
+            mutableMapOf()
         } else {
-            fileDao.byIds(fileIds).associateBy { it.id }
+            fileIds.chunked(SQL_BATCH).flatMap { fileDao.byIds(it) }
+                .associateByTo(mutableMapOf()) { it.id }
         }
         val byUniqueId = if (uniqueIds.isEmpty()) {
-            emptyMap()
+            mutableMapOf()
         } else {
-            fileDao.byRemoteUniqueIds(uniqueIds).mapNotNull { entity ->
-                entity.remoteUniqueId?.let { it to entity }
-            }.toMap()
+            uniqueIds.chunked(SQL_BATCH).flatMap { fileDao.byRemoteUniqueIds(it) }
+                .mapNotNull { entity -> entity.remoteUniqueId?.let { it to entity } }
+                .toMap(mutableMapOf())
         }
-        val parts = if (fileIds.isEmpty()) emptyList() else filePartDao.partsOfAll(fileIds)
+        val parts = if (fileIds.isEmpty()) {
+            emptyList()
+        } else {
+            fileIds.chunked(SQL_BATCH).flatMap { filePartDao.partsOfAll(it) }
+        }
         return KnownRows(
             manifests = manifests,
             byId = byId,
             byUniqueId = byUniqueId,
             splitCounts = splitCounts(manifests.values, byId, parts),
-            firstPartStored = parts.filter { it.partIndex == 0 }.map { it.fileId }.toSet()
+            firstPartStored = parts.filter { it.partIndex == 0 }.mapTo(mutableSetOf()) { it.fileId }
         )
     }
 
@@ -442,7 +474,8 @@ class SyncRepositoryImpl(
                 ?: folderPathResolver.resolveOrCreate(
                     manifest.folderPath,
                     manifest.folderId,
-                    chatId = chatId
+                    chatId = chatId,
+                    markDirty = false
                 ).also { created ->
                     SafeLog.d(
                         TAG,
@@ -467,10 +500,12 @@ class SyncRepositoryImpl(
         val damagedSplitCount = splitCountOfDamagedFirstPart(document, known)
         if (manifest != null && manifest.isPart) {
             recordPart(document, manifest)
+            if (manifest.partIndex == 0) known.firstPartStored.add(manifest.fileId)
         } else if (manifest != null && damagedSplitCount != null &&
             manifest.fileId !in known.firstPartStored
         ) {
             recordPart(document, FileParts.asFirstPart(manifest, damagedSplitCount))
+            known.firstPartStored.add(manifest.fileId)
         }
         val queueCaptionRepair = manifest != null && damagedSplitCount != null &&
                 existing?.pendingPublish != true && captionRepairsQueued.add(manifest.fileId)
@@ -544,7 +579,7 @@ class SyncRepositoryImpl(
             preTrashFolderId = if (trashedAt != null) {
                 folderId ?: existing?.preTrashFolderId
             } else {
-                existing?.preTrashFolderId
+                null
             },
             pendingPublish = existing?.pendingPublish == true || queueCaptionRepair,
             createdAt = manifest?.createdAt ?: existing?.createdAt
@@ -561,35 +596,44 @@ class SyncRepositoryImpl(
             } else {
                 existing?.manifestExtra
             },
-            remoteBase = manifest?.let { FileBase.of(it).toText() } ?: existing?.remoteBase
+            remoteBase = manifest?.let { FileBase.of(it).toText() } ?: existing?.remoteBase,
+            versionGroupId = existing?.versionGroupId,
+            versionNumber = existing?.versionNumber ?: 1
         )
 
         if (laterPart) {
-            fileDao.upsert(
-                entity.copy(
-                    chatId = null,
-                    messageId = null,
-                    remoteFileId = null,
-                    remoteUniqueId = null
-                )
+            val stub = entity.copy(
+                chatId = null,
+                messageId = null,
+                remoteFileId = null,
+                remoteUniqueId = null
             )
+            fileDao.upsert(stub)
+            known.byId[stub.id] = stub
             return ReconcileResult.INSERTED
         }
 
         return when {
             existing == null -> {
                 fileDao.upsert(entity)
+                known.byId[entity.id] = entity
+                entity.remoteUniqueId?.let { known.byUniqueId[it] = entity }
                 ReconcileResult.INSERTED
             }
 
             existing.id != entity.id -> {
                 fileDao.deleteByIds(listOf(existing.id))
                 fileDao.upsert(entity)
+                known.byId.remove(existing.id)
+                known.byId[entity.id] = entity
+                entity.remoteUniqueId?.let { known.byUniqueId[it] = entity }
                 ReconcileResult.UPDATED
             }
 
             existing != entity -> {
                 fileDao.upsert(entity)
+                known.byId[entity.id] = entity
+                entity.remoteUniqueId?.let { known.byUniqueId[it] = entity }
                 ReconcileResult.UPDATED
             }
 
@@ -620,6 +664,7 @@ class SyncRepositoryImpl(
         private const val ICON_MARKER = "#novodrive-icon"
         private const val PAGE_SIZE = 100
         private const val MAX_PAGES = 2000
+        private const val SQL_BATCH = 500
         private const val CATCH_UP_INTERVAL_MS = 60_000L
         private const val LIVE_BATCH_MS = 2_000L
     }

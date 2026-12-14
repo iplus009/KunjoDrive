@@ -26,6 +26,8 @@ object PreferenceKeys {
     val BEDTIME_END_HOUR = intPreferencesKey("bedtime_end_hour")
 
     val MAX_CACHE_SIZE_MB = intPreferencesKey("max_cache_size_mb")
+    val THUMBNAIL_CACHE_VERSION = intPreferencesKey("thumbnail_cache_version")
+    val AUTO_PREVIEW_LIMIT_MB = intPreferencesKey("auto_preview_limit_mb")
     val TRASH_AUTO_CLEAR_DAYS = intPreferencesKey("trash_auto_clear_days")
 
     val BLOCK_SCREEN_CAPTURE = booleanPreferencesKey("block_screen_capture")
@@ -98,6 +100,9 @@ object PreferenceKeys {
     val STREAM_BEFORE_DOWNLOAD = booleanPreferencesKey("stream_before_download")
     val PREFERRED_AUDIO_LANGUAGE = stringPreferencesKey("preferred_audio_language")
     val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
+    val AUDIO_EQUALIZER_PRESET = intPreferencesKey("audio_equalizer_preset")
+    val AUDIO_BOOST_MULTIPLIER = floatPreferencesKey("audio_boost_multiplier")
+    val AUDIO_PLAYBACK_SPEED = floatPreferencesKey("audio_playback_speed")
     val BACKUP_NOTIFICATIONS = booleanPreferencesKey("backup_notifications")
     val FAILURE_NOTIFICATIONS = booleanPreferencesKey("failure_notifications")
 

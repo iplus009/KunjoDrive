@@ -43,22 +43,23 @@ import org.koin.compose.koinInject
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
 import java.io.File
-import java.net.URI
 import javax.swing.JFileChooser
-import kotlin.concurrent.thread
+import javax.swing.SwingUtilities
 
 @Composable
 fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     val capabilities = koinInject<PlatformCapabilities>()
     val urlOpener = remember {
         UrlOpener { url ->
-            runCatching { Desktop.getDesktop().browse(URI(url)) }
+            openDesktopUri(url)
         }
     }
     val folderPicker = remember {
         FolderPicker { onPicked ->
-            thread {
+            SwingUtilities.invokeLater {
                 val chooser = JFileChooser().apply {
                     fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
                 }
@@ -73,7 +74,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     }
     val filePicker = remember {
         FilePicker { onPicked ->
-            thread {
+            SwingUtilities.invokeLater {
                 val dialog = FileDialog(null as Frame?, "", FileDialog.LOAD)
                 dialog.isVisible = true
                 val file = dialog.file
@@ -88,7 +89,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     }
     val multiFilePicker = remember {
         MultiFilePicker { onPicked ->
-            thread {
+            SwingUtilities.invokeLater {
                 val dialog = FileDialog(null as Frame?, "", FileDialog.LOAD)
                 dialog.isMultipleMode = true
                 dialog.isVisible = true
@@ -96,11 +97,20 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
             }
         }
     }
-    val fileSharer = remember {
+    val fileRevealer = remember { DesktopFileRevealer() }
+    val fileSharer = remember(fileRevealer) {
         FileSharer { paths, _, _ ->
+            if (paths.isEmpty()) return@FileSharer
+            runCatching {
+                val joined = paths.joinToString(System.lineSeparator())
+                Toolkit.getDefaultToolkit().systemClipboard
+                    .setContents(StringSelection(joined), null)
+            }
             paths.firstOrNull()?.let { path ->
-                runCatching {
-                    Desktop.getDesktop().open(File(path).parentFile)
+                if (!fileRevealer.reveal(path)) {
+                    runCatching {
+                        Desktop.getDesktop().open(File(path).parentFile)
+                    }
                 }
             }
         }
@@ -108,7 +118,6 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     val deleteConsentLauncher = remember {
         DeleteConsentLauncher { _, onResult -> onResult(true) }
     }
-    val fileRevealer = remember { DesktopFileRevealer() }
     val telegramLinkOpener = remember { DesktopTelegramLinkOpener() }
     val permissionRequester = remember {
         PermissionRequester { _, onDone -> onDone() }

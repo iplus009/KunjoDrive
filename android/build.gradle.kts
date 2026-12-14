@@ -14,6 +14,11 @@ android {
         version = release(37)
     }
 
+    val isWindowsHost = System.getProperty("os.name").orEmpty().lowercase().contains("win")
+    val hasNonAsciiPath = projectDir.absolutePath.any { it.code > 127 }
+    val forceNativeBuild = providers.gradleProperty("forceNativeBuild").orNull?.toBoolean() == true
+    val enableNativeBuild = !(isWindowsHost && hasNonAsciiPath) || forceNativeBuild
+
     defaultConfig {
         applicationId = "com.novo.drive"
         minSdk = 26
@@ -25,6 +30,45 @@ android {
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
+        }
+
+        if (enableNativeBuild) {
+            externalNativeBuild {
+                cmake {
+                    cppFlags += "-std=c++17"
+                }
+            }
+        }
+    }
+
+    if (!enableNativeBuild) {
+        val cppFiles = file("src/main/cpp").walkTopDown().filter { it.isFile }.toList()
+        val newestCpp = cppFiles.maxOfOrNull { it.lastModified() } ?: 0L
+        val prebuiltAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+        val prebuiltSos = prebuiltAbis.map { file("src/main/jniLibs/$it/libnovo_core.so") }
+        val missingAbis = prebuiltAbis.filterIndexed { i, _ -> !prebuiltSos[i].isFile }
+        val staleAbis = prebuiltAbis.filterIndexed { i, _ ->
+            prebuiltSos[i].isFile && newestCpp > prebuiltSos[i].lastModified()
+        }
+        logger.warn(
+            "Skipping CMake native build (libnovo_core.so) because Windows Ninja cannot build inside non-ASCII path '${projectDir.absolutePath}'. Use an ASCII workspace path (or -PforceNativeBuild=true) to compile libnovo_core.so locally; Linux CI builds it automatically."
+        )
+        if (missingAbis.isNotEmpty()) {
+            logger.warn(
+                "Prebuilt libnovo_core.so is missing for ABIs: ${missingAbis.joinToString(", ")}. Built APKs will fall back to JvmFallbackSecurityDelegate on those ABIs."
+            )
+        }
+        if (staleAbis.isNotEmpty()) {
+            logger.warn(
+                "C++ sources under android/src/main/cpp are newer than prebuilt jniLibs/*/libnovo_core.so for ABIs: ${staleAbis.joinToString(", ")}. Rebuild from an ASCII path (e.g. D:\\Projects\\Sanchayika) to avoid packaging stale native binaries."
+            )
+        }
+    } else {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
         }
     }
 
@@ -82,11 +126,7 @@ android {
     }
     buildTypes {
         debug {
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = false
@@ -103,16 +143,35 @@ android {
         }
     }
 
+    val allowDebugReleaseSigning =
+        providers.gradleProperty("allowDebugReleaseSigning").orNull?.toBoolean() == true
+
     gradle.taskGraph.whenReady {
+        val releasePackagingPrefixes = listOf(
+            "assemble",
+            "bundle",
+            "package",
+            "sign",
+            "install",
+            "publish"
+        )
         val runningReleaseTask = allTasks.any {
             it.project == project &&
                 it.name.contains("Release") &&
-                !it.name.contains("UnitTest")
+                !it.name.contains("UnitTest") &&
+                !it.name.contains("AndroidTest") &&
+                releasePackagingPrefixes.any { prefix -> it.name.startsWith(prefix) }
         }
         if (runningReleaseTask && !hasReleaseSigning) {
-            logger.warn(
-                "Release keystore or signing passwords not configured; falling back to debug signing config."
-            )
+            if (allowDebugReleaseSigning) {
+                logger.warn(
+                    "Release keystore or signing passwords not configured; falling back to debug signing config (-PallowDebugReleaseSigning=true)."
+                )
+            } else {
+                throw GradleException(
+                    "Release keystore or signing passwords not configured. Provide KEYSTORE_FILE / KEYSTORE_PASSWORD / KEY_PASSWORD (or pass -PallowDebugReleaseSigning=true for local unsigned testing)."
+                )
+            }
         }
     }
     compileOptions {
@@ -141,7 +200,7 @@ androidComponents {
             val extension = output.outputFileName.get().substringAfterLast('.')
             output.outputFileName.set(
                 output.versionName.map { version ->
-                    "DewanGram-KunjoDrive-v$version-$abi-${variant.buildType}.$extension"
+                    "KunjoDrive-v$version-$abi-${variant.buildType}.$extension"
                 }
             )
         }

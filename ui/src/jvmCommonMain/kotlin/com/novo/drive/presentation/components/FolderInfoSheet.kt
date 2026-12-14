@@ -14,7 +14,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import org.jetbrains.compose.resources.stringResource
-import androidx.compose.ui.unit.dp
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.info_contents
 import com.novo.drive.resources.info_created
@@ -24,6 +23,7 @@ import com.novo.drive.resources.info_no
 import com.novo.drive.resources.info_yes
 import com.novo.drive.domain.model.DriveFolder
 import com.novo.drive.presentation.common.Formatters
+import com.novo.drive.presentation.components.craft.CraftSpacing
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,17 +32,17 @@ fun FolderInfoSheet(folder: DriveFolder, onDismiss: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(horizontal = CraftSpacing.Xl, vertical = CraftSpacing.Xs)
         ) {
             Text(text = folder.name, style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(CraftSpacing.Md))
 
             FolderInfoRow(
                 label = stringResource(Res.string.info_contents),
                 value = folder.contentsLabel()
             )
 
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            HorizontalDivider(Modifier.padding(vertical = CraftSpacing.Sm))
 
             FolderInfoRow(
                 label = stringResource(Res.string.info_created),
@@ -59,7 +59,7 @@ fun FolderInfoSheet(folder: DriveFolder, onDismiss: () -> Unit) {
                 )
             )
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(CraftSpacing.Xl))
         }
     }
 }
@@ -69,14 +69,14 @@ private fun FolderInfoRow(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = CraftSpacing.Xxs)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .padding(end = 16.dp)
+                .padding(end = CraftSpacing.Md)
                 .weight(0.35f)
         )
         Text(

@@ -64,7 +64,7 @@ class FolderOwnershipRepair(
 
     private suspend fun removeEmptied(folderIds: Set<String>) {
         val deletedAt = System.currentTimeMillis()
-        var removed = 0
+        val affectedChats = mutableSetOf<Long?>()
         for (start in folderIds) {
             var cursor: String? = start
             var guard = 0
@@ -73,11 +73,11 @@ class FolderOwnershipRepair(
                 if (folderDao.childCount(folder.id) > 0 || fileDao.countInFolder(folder.id) > 0) break
                 tombstoneDao.upsert(listOf(FolderTombstoneEntity(folder.id, folder.chatId, deletedAt)))
                 folderDao.delete(folder.id)
-                removed++
+                affectedChats += folder.chatId
                 cursor = folder.parentId ?: folder.preTrashParentId
             }
         }
-        if (removed > 0) folderDao.markPendingPublish()
+        affectedChats.forEach { folderDao.markPendingPublish(it) }
     }
 
     private suspend fun repair(): Int {

@@ -18,6 +18,9 @@ import com.novo.drive.domain.model.BackupTrigger
 import com.novo.drive.domain.model.DriveChannel
 import com.novo.drive.domain.model.DriveFolder
 import com.novo.drive.domain.model.StorageSlice
+import com.novo.drive.domain.model.TransferSection
+import com.novo.drive.domain.model.TransferState
+import com.novo.drive.domain.model.TransferTask
 import com.novo.drive.domain.repository.BackupRepository
 import com.novo.drive.domain.repository.ChannelRepository
 import com.novo.drive.domain.repository.FileRepository
@@ -156,10 +159,17 @@ class HomeViewModel(
             fileRepository.observeFavoriteFolders()
         ) { recents, recentFolders, favorites -> Triple(recents, recentFolders, favorites) }
 
+    private val activeTransfersFlow: Flow<Pair<Int, List<TransferTask>>> = combine(
+        transferRepository.observeActiveCount(),
+        transferRepository.observeSection(TransferSection.ACTIVE, ACTIVE_TRANSFER_PREVIEW_LIMIT)
+    ) { count, list ->
+        count to list.sortedBy { if (it.state == TransferState.RUNNING) 0 else 1 }
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         countsAndStorage,
         recentsAndFolders,
-        transferRepository.observeActiveCount(),
+        activeTransfersFlow,
         combine(
             backupRepository.observeActiveSession(),
             telegramAuthRepository.connectionState,
@@ -196,6 +206,7 @@ class HomeViewModel(
     ) { countsWithStorage, folderGroup, activeTransfers, misc ->
         val (counts, storage, lastBackupAt) = countsWithStorage
         val (recents, recentFolders, favorites) = folderGroup
+        val (activeCount, activeList) = activeTransfers
         val (syncing, session, connection, network, missing, drive) = misc
         HomeUiState(
             loading = false,
@@ -222,7 +233,8 @@ class HomeViewModel(
             showArchivedSection = misc.showArchivedSection,
             showHiddenSection = misc.showHiddenSection,
             showRecentSection = misc.showRecentSection,
-            activeTransferCount = activeTransfers,
+            activeTransferCount = activeCount,
+            activeTransfers = activeList,
             offlineBytes = counts.offlineBytes,
             backupHold = misc.backupHold,
             isFamilyMember = misc.isFamilyMember,
@@ -301,6 +313,19 @@ class HomeViewModel(
 
     fun trashFolder(folder: DriveFolder) {
         viewModelScope.launch {
+            val prefs = settingsRepository.preferences.first()
+            if (prefs.kunjoAccountType == "SUB") {
+                _messages.tryEmit(
+                    UiText.Plain(
+                        com.novo.drive.core.common.bi(
+                            "Deleting files or moving to trash is not permitted on a sub-account.",
+                            "সাব-অ্যাকাউন্টে ফাইল ডিলিট বা ট্র্যাশে পাঠানোর অনুমতি নেই",
+                            prefs.language
+                        )
+                    )
+                )
+                return@launch
+            }
             withContext(NonCancellable) {
                 trashRepository.moveFolderToTrash(folder.id)
             }
@@ -326,12 +351,14 @@ class HomeViewModel(
                 return@launch
             }
             val outDir = File(storagePaths.cacheDir, "protected_zips")
-            val created = IplusProtectedZipBundler.createAes256Zip(
-                outputDir = outDir,
-                archiveBaseName = folder.name,
-                localFilePaths = localPaths,
-                password = password
-            )
+            val created = runCatching {
+                IplusProtectedZipBundler.createAes256Zip(
+                    outputDir = outDir,
+                    archiveBaseName = folder.name,
+                    localFilePaths = localPaths,
+                    password = password
+                )
+            }.getOrNull()
             if (created != null) {
                 onZipReady(created.absolutePath)
             } else {
@@ -415,5 +442,6 @@ class HomeViewModel(
 
     private companion object {
         const val COUNTS_DEBOUNCE_MS = 300L
+        const val ACTIVE_TRANSFER_PREVIEW_LIMIT = 10
     }
 }

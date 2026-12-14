@@ -75,6 +75,15 @@ class BackupRepositoryImpl(
         }
 
         val prefs = settingsRepository.preferences.first()
+        if (!prefs.isFamilyMember &&
+            (prefs.kunjoAccountType.equals("SUB", ignoreCase = true) || !prefs.kunjoCanUpload)
+        ) {
+            return AppResult.Failure(
+                AppError.UnsupportedOperation(
+                    "Sub-accounts cannot upload (Read-Only mode is active)."
+                )
+            )
+        }
         val activeChatId = prefs.storageChatId
         val folders = if (activeChatId != null) {
             channelRepository.backupFolders(activeChatId)
@@ -180,6 +189,10 @@ class BackupRepositoryImpl(
                 registerFile(it, backupFolderIdFor(it, activeChatId), activeChatId)
             }
             transferRepository.enqueueBackupBatch(fileIds, session.id)
+            val enqueued = transferDao.unfinishedFileIds(fileIds).toSet()
+            fileIds.filterNot { it in enqueued }.forEach { rejectedId ->
+                fileDao.setBackupStateIfLocalOnly(rejectedId, BackupState.NONE)
+            }
         }
         backupSessionTracker.refresh(session.id)
         if (backupDao.sessionById(session.id)?.status == BackupSessionStatus.CANCELLED) {
@@ -265,8 +278,8 @@ class BackupRepositoryImpl(
     }
 
     private fun relativeToStorageRoot(absolutePath: String): String {
-        val normalized = absolutePath.trimEnd('/')
-        val primary = storagePaths.externalStorageRoot?.absolutePath?.trimEnd('/')
+        val normalized = normalizePath(absolutePath).trimEnd('/')
+        val primary = storagePaths.externalStorageRoot?.absolutePath?.let(::normalizePath)?.trimEnd('/')
         if (primary != null) {
             if (normalized == primary) return ""
             if (normalized.startsWith("$primary/")) return normalized.removePrefix("$primary/")
@@ -276,7 +289,8 @@ class BackupRepositoryImpl(
             val separator = rest.indexOf('/')
             return if (separator >= 0) rest.substring(separator + 1) else ""
         }
-        return normalized.trimStart('/')
+        val withoutDrive = normalized.replaceFirst(Regex("^[A-Za-z]:/"), "")
+        return withoutDrive.trimStart('/')
     }
 
     /**
@@ -289,25 +303,29 @@ class BackupRepositoryImpl(
         chatId: Long?
     ): String {
         fileDao.byLocalPath(source.absolutePath, chatId)?.let { existing ->
-            val changed = existing.sizeBytes != source.length() ||
-                    existing.modifiedAt != source.lastModified()
-            if (changed) {
-                val media = mediaMetadataExtractor.extract(
-                    source, MimeTypes.fromFileName(source.name)
-                )
-                fileDao.upsert(
-                    existing.copy(
-                        sizeBytes = source.length(),
-                        modifiedAt = source.lastModified()
-                            .takeIf { it > 0 } ?: existing.modifiedAt,
-                        contentHash = null,
-                        width = media.width,
-                        height = media.height,
-                        durationMs = media.durationMs
+            if (existing.trashedAt != null) {
+                fileDao.setLocalPath(existing.id, null)
+            } else {
+                val changed = existing.sizeBytes != source.length() ||
+                        existing.modifiedAt != source.lastModified()
+                if (changed) {
+                    val media = mediaMetadataExtractor.extract(
+                        source, MimeTypes.fromFileName(source.name)
                     )
-                )
+                    fileDao.upsert(
+                        existing.copy(
+                            sizeBytes = source.length(),
+                            modifiedAt = source.lastModified()
+                                .takeIf { it > 0 } ?: existing.modifiedAt,
+                            contentHash = null,
+                            width = media.width,
+                            height = media.height,
+                            durationMs = media.durationMs
+                        )
+                    )
+                }
+                return existing.id
             }
-            return existing.id
         }
 
         val mime = MimeTypes.fromFileName(source.name)
@@ -326,7 +344,7 @@ class BackupRepositoryImpl(
             messageId = null,
             remoteFileId = null,
             remoteUniqueId = null,
-            backupState = BackupState.QUEUED,
+            backupState = BackupState.NONE,
             width = media.width,
             height = media.height,
             durationMs = media.durationMs,
@@ -347,7 +365,7 @@ class BackupRepositoryImpl(
     override suspend fun resumeBackup(sessionId: String) {
         setTransfers(sessionId, from = TransferState.PAUSED, to = TransferState.QUEUED)
         backupDao.setSessionStatus(sessionId, BackupSessionStatus.RUNNING, null)
-        transferRepository.recoverOrphanedTransfers()
+        transferRepository.kickQueue()
     }
 
     override suspend fun cancelBackup(sessionId: String) {
@@ -390,9 +408,12 @@ class BackupRepositoryImpl(
     }
 
     private fun isInsideFolder(path: String, folder: String): Boolean {
-        val root = folder.trimEnd('/')
-        return path == root || path.startsWith("$root/")
+        val normalizedPath = normalizePath(path).trimEnd('/')
+        val root = normalizePath(folder).trimEnd('/')
+        return normalizedPath == root || normalizedPath.startsWith("$root/")
     }
+
+    private fun normalizePath(raw: String): String = raw.replace('\\', '/')
 
     override suspend fun refreshActiveSession() {
         backupDao.activeSession()?.let { backupSessionTracker.refresh(it.id) }

@@ -176,7 +176,7 @@ class StreamCrypto {
     }
 
     fun decryptBytes(key: ByteArray, blob: ByteArray): ByteArray {
-        require(blob.size > NONCE_LENGTH + TAG_BYTES) { "Blob too short" }
+        require(blob.size >= NONCE_LENGTH + TAG_BYTES) { "Blob too short" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,

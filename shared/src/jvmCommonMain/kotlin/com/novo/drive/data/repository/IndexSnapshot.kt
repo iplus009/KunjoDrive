@@ -26,7 +26,7 @@ class IndexSnapshot(
                 document.caption.startsWith(IndexSnapshotFile.MARKER)
 
     suspend fun load(chatId: Long): List<RemoteDocument> {
-        val messageId = folderStateSynchronizer.indexMessageId ?: return emptyList()
+        val messageId = folderStateSynchronizer.indexMessageIdFor(chatId) ?: return emptyList()
         val document = telegramClient.getDocument(chatId, messageId)
             ?.takeIf(::isSnapshot)
             ?: return emptyList()
@@ -60,7 +60,7 @@ class IndexSnapshot(
         if (ageSeconds != null && ageSeconds < REFRESH_SECONDS) return
         val fingerprint = fingerprintOf(documents)
         if (newest != null && newest.caption.endsWith(fingerprint) &&
-            folderStateSynchronizer.indexMessageId == newest.messageId
+            folderStateSynchronizer.indexMessageIdFor(chatId) == newest.messageId
         ) return
 
         val staging = File(storagePaths.cacheDir, IndexSnapshotFile.FILE_NAME)

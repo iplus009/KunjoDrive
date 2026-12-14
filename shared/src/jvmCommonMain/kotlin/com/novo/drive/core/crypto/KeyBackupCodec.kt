@@ -15,7 +15,11 @@ class KeyBackupCodec(
     fun encode(contentKey: ByteArray, passphrase: CharArray, hint: String?): ByteArray {
         val salt = passphraseKdf.newSalt()
         val kek = passphraseKdf.deriveKey(passphrase, salt)
-        val sealed = streamCrypto.encryptBytes(kek, contentKey)
+        val sealed = try {
+            streamCrypto.encryptBytes(kek, contentKey)
+        } finally {
+            kek.fill(0)
+        }
         val hintBytes = hint.orEmpty().take(MAX_HINT_LENGTH).toByteArray(StandardCharsets.UTF_8)
         return ByteBuffer.allocate(
             MAGIC.size + 1 + 4 + salt.size + 2 + hintBytes.size + sealed.size
@@ -53,7 +57,11 @@ class KeyBackupCodec(
         buffer.position(buffer.position() + hintLength)
         val sealed = ByteArray(buffer.remaining()).also(buffer::get)
         val kek = passphraseKdf.deriveKey(passphrase, salt, iterations)
-        streamCrypto.decryptBytes(kek, sealed)
+        try {
+            streamCrypto.decryptBytes(kek, sealed)
+        } finally {
+            kek.fill(0)
+        }
     }.getOrNull()
 
     private fun header(blob: ByteArray): ByteBuffer {

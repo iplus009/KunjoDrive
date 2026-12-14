@@ -20,15 +20,33 @@ class MediaStoreLocalCopyDeleter(
     override fun delete(paths: List<String>): LocalCleanup {
         if (paths.isEmpty()) return LocalCleanup(0)
 
-        val mediaUris = paths.mapNotNull { mediaUriFor(it) }
-        if (needsUserConsent() && mediaUris.isNotEmpty()) {
-            val request = runCatching {
-                MediaStore.createDeleteRequest(context.contentResolver, mediaUris)
-            }.getOrNull()
-            if (request != null) return LocalCleanup(0, request.intentSender)
+        var deleted = 0
+        if (needsUserConsent()) {
+            val consentUris = mutableListOf<Uri>()
+            val directPaths = mutableListOf<String>()
+            for (path in paths) {
+                val consentUri = consentMediaUriFor(path)
+                if (consentUri != null) {
+                    consentUris += consentUri
+                } else {
+                    directPaths += path
+                }
+            }
+            for (path in directPaths) {
+                if (deleteOne(path)) deleted++
+            }
+            if (consentUris.isNotEmpty()) {
+                val request = runCatching {
+                    MediaStore.createDeleteRequest(context.contentResolver, consentUris)
+                }.getOrNull()
+                if (request != null) return LocalCleanup(deleted, request.intentSender)
+                for (path in paths) {
+                    if (path !in directPaths && deleteOne(path)) deleted++
+                }
+            }
+            return LocalCleanup(deleted)
         }
 
-        var deleted = 0
         for (path in paths) {
             if (deleteOne(path)) deleted++
         }
@@ -51,6 +69,35 @@ class MediaStoreLocalCopyDeleter(
             if (!success) SafeLog.d(TAG, "Local copy could not be removed")
         }
     }
+
+    /**
+     * Only Images/Video/Audio URIs are accepted by [MediaStore.createDeleteRequest]; passing
+     * non-media [MediaStore.Files] URIs throws [IllegalArgumentException] and breaks the whole batch.
+     */
+    private fun consentMediaUriFor(path: String): Uri? = runCatching {
+        val volume = externalVolume()
+        val filesCollection = MediaStore.Files.getContentUri(volume)
+        context.contentResolver.query(
+            filesCollection,
+            arrayOf(MediaStore.MediaColumns._ID, MediaStore.Files.FileColumns.MEDIA_TYPE),
+            "${MediaStore.MediaColumns.DATA} = ?",
+            arrayOf(path),
+            null
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val id = cursor.getLong(0)
+            val collection = when (cursor.getInt(1)) {
+                MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ->
+                    MediaStore.Images.Media.getContentUri(volume)
+                MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO ->
+                    MediaStore.Video.Media.getContentUri(volume)
+                MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO ->
+                    MediaStore.Audio.Media.getContentUri(volume)
+                else -> return@use null
+            }
+            ContentUris.withAppendedId(collection, id)
+        }
+    }.getOrNull()
 
     private fun mediaUriFor(path: String): Uri? = runCatching {
         val collection = MediaStore.Files.getContentUri(externalVolume())

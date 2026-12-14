@@ -36,7 +36,7 @@ class DebugLogRecorder(private val storagePaths: AppStoragePaths) : LogSink {
     fun export(): File? = synchronized(lock) {
         val sources = listOf(previous, current).filter { it.isFile && it.length() > 0 }
         if (sources.isEmpty()) return null
-        val target = File(storagePaths.cacheDir, EXPORT_FILE)
+        val target = File(File(storagePaths.cacheDir, LOG_DIR).apply { mkdirs() }, EXPORT_FILE)
         target.outputStream().use { output ->
             sources.forEach { source -> source.inputStream().use { it.copyTo(output) } }
         }
@@ -45,14 +45,14 @@ class DebugLogRecorder(private val storagePaths: AppStoragePaths) : LogSink {
 
     fun clear() = synchronized(lock) {
         directory.deleteRecursively()
-        File(storagePaths.cacheDir, EXPORT_FILE).delete()
+        File(File(storagePaths.cacheDir, LOG_DIR), EXPORT_FILE).delete()
     }
 
     private companion object {
         const val LOG_DIR = "logs"
-        const val CURRENT_FILE = "novodrive.log"
-        const val PREVIOUS_FILE = "novodrive.1.log"
-        const val EXPORT_FILE = "novodrive-log.txt"
+        const val CURRENT_FILE = "kunjodrive.log"
+        const val PREVIOUS_FILE = "kunjodrive.1.log"
+        const val EXPORT_FILE = "kunjodrive-log.txt"
         const val MAX_FILE_BYTES = 1024L * 1024
     }
 }

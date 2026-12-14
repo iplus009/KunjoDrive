@@ -16,6 +16,14 @@ class FileNameUtilsTest {
     }
 
     @Test
+    fun `sanitize blocks dot path traversal segments`() {
+        assertEquals("unnamed", FileNameUtils.sanitize("."))
+        assertEquals("unnamed", FileNameUtils.sanitize(".."))
+        assertEquals("unnamed", FileNameUtils.sanitize("..."))
+        assertEquals("unnamed", FileNameUtils.sanitize("  ..  "))
+    }
+
+    @Test
     fun `unique name appends counter before extension`() {
         val existing = setOf("photo.jpg", "photo (1).jpg")
         val result = FileNameUtils.uniqueName("photo.jpg") { it in existing }

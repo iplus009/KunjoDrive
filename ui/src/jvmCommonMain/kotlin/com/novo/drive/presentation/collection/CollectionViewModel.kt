@@ -7,6 +7,7 @@ import androidx.navigation.toRoute
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import androidx.paging.filter
+import com.novo.drive.core.files.ShareFilePreparer
 import com.novo.drive.domain.model.DriveFile
 import com.novo.drive.domain.model.DriveFolder
 import com.novo.drive.domain.model.FileQuerySpec
@@ -18,14 +19,20 @@ import com.novo.drive.domain.repository.SettingsRepository
 import com.novo.drive.domain.repository.TransferRepository
 import com.novo.drive.domain.repository.TrashRepository
 import com.novo.drive.domain.usecase.MakeAvailableOfflineUseCase
+import com.novo.drive.presentation.common.UiText
+import com.novo.drive.presentation.components.SharePreparationSession
 import com.novo.drive.presentation.navigation.Route
 import com.novo.drive.presentation.preview.PreviewSequence
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -38,7 +45,8 @@ class CollectionViewModel(
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    shareFilePreparer: ShareFilePreparer
 ) : ViewModel() {
 
     val type: CollectionType = runCatching {
@@ -88,8 +96,20 @@ class CollectionViewModel(
         sortDirection = SortDirection.DESCENDING
     )
 
+    private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
+    val messages: SharedFlow<UiText> = _messages.asSharedFlow()
+
+    val shareSession = SharePreparationSession(
+        preparer = shareFilePreparer,
+        scope = viewModelScope,
+        onMessage = { _messages.tryEmit(it) }
+    )
+
     val files: Flow<PagingData<DriveFile>> = if (type == CollectionType.HIDDEN) {
-        combine(fileRepository.pagedFiles(spec), settingsRepository.preferences) { paging, prefs ->
+        combine(
+            fileRepository.pagedFiles(spec).cachedIn(viewModelScope),
+            settingsRepository.preferences
+        ) { paging, prefs ->
             paging.filter { it.id !in prefs.secondVaultFileIds }
         }.cachedIn(viewModelScope)
     } else {
@@ -123,6 +143,15 @@ class CollectionViewModel(
         viewModelScope.launch { makeAvailableOffline.downloadMissing() }
     }
 
+    fun shareSelected() {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            shareSession.share(fileRepository.getFiles(ids))
+        }
+    }
+
     fun toggleSelection(id: String) {
         _allSelected.update { false }
         _selection.update { if (id in it) it - id else it + id }
@@ -142,8 +171,21 @@ class CollectionViewModel(
     /** Selects every file in this collection, including pages not loaded yet. */
     fun selectAll() {
         viewModelScope.launch {
-            _selection.update { fileRepository.fileIds(spec).toSet() }
-            _folderSelection.update { folders.value.map { folder -> folder.id }.toSet() }
+            val prefs = settingsRepository.preferences.first()
+            val allIds = fileRepository.fileIds(spec).toSet()
+            val filteredIds = if (type == CollectionType.HIDDEN) {
+                allIds - prefs.secondVaultFileIds
+            } else {
+                allIds
+            }
+            val folderIds = folders.value.map { folder -> folder.id }.toSet()
+            val filteredFolderIds = if (type == CollectionType.HIDDEN) {
+                folderIds - prefs.secondVaultFolderIds
+            } else {
+                folderIds
+            }
+            _selection.update { filteredIds }
+            _folderSelection.update { filteredFolderIds }
             _allSelected.update { true }
         }
     }
@@ -213,6 +255,19 @@ class CollectionViewModel(
         val folderIds = _folderSelection.value.toList()
         clearSelection()
         viewModelScope.launch {
+            val prefs = settingsRepository.preferences.first()
+            if (prefs.kunjoAccountType == "SUB") {
+                _messages.tryEmit(
+                    UiText.Plain(
+                        com.novo.drive.core.common.bi(
+                            "Deleting files or moving to trash is not permitted on a sub-account.",
+                            "সাব-অ্যাকাউন্টে ফাইল ডিলিট বা ট্র্যাশে পাঠানোর অনুমতি নেই",
+                            prefs.language
+                        )
+                    )
+                )
+                return@launch
+            }
             if (ids.isNotEmpty()) trashRepository.moveFilesToTrash(ids)
             folderIds.forEach { trashRepository.moveFolderToTrash(it) }
         }

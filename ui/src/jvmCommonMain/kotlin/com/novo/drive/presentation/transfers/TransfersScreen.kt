@@ -5,12 +5,16 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -23,8 +27,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.SwapVert
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,10 +37,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,26 +53,38 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.novo.drive.core.common.bi
+import com.novo.drive.core.permissions.AppPermission
+import com.novo.drive.core.permissions.PermissionChecker
+import com.novo.drive.domain.model.AppLanguage
 import com.novo.drive.domain.model.TransferStage
+import com.novo.drive.presentation.common.isBengaliUi
 import com.novo.drive.domain.model.TransferState
 import com.novo.drive.domain.model.TransferTask
 import com.novo.drive.domain.model.TransferType
 import com.novo.drive.presentation.common.Formatters
-import com.novo.drive.presentation.common.add
 import com.novo.drive.presentation.components.CollectionShortcuts
 import com.novo.drive.presentation.components.ConfirmDialog
-import com.novo.drive.presentation.components.EmptyState
+import com.novo.drive.presentation.components.craft.CraftCard
+import com.novo.drive.presentation.components.craft.CraftEmptyState
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.components.keyboardCollection
 import com.novo.drive.presentation.components.keyboardCollectionItem
 import com.novo.drive.presentation.components.liftedTopAppBarColors
 import com.novo.drive.presentation.components.rememberKeyboardCollection
 import com.novo.drive.presentation.components.rememberToolbarLift
+import com.novo.drive.presentation.platform.LocalSystemScreens
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_actions
 import com.novo.drive.resources.common_back
@@ -102,6 +121,7 @@ import com.novo.drive.resources.transfers_section_paused
 import com.novo.drive.resources.transfers_uploads_downloads_appear_here
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,6 +131,24 @@ fun TransfersScreen(
     viewModel: TransfersViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val permissionChecker = koinInject<PermissionChecker>()
+    val systemScreens = LocalSystemScreens.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var batteryUnrestricted by remember(permissionChecker) {
+        mutableStateOf(permissionChecker.isGranted(AppPermission.UNRESTRICTED_BATTERY))
+    }
+    DisposableEffect(lifecycleOwner, permissionChecker) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryUnrestricted = permissionChecker.isGranted(AppPermission.UNRESTRICTED_BATTERY)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val showBatteryBanner =
+        permissionChecker.isRequestable(AppPermission.UNRESTRICTED_BATTERY) && !batteryUnrestricted
+
     var confirmClearFinished by remember { mutableStateOf(false) }
     var confirmCancelAll by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -207,92 +245,169 @@ fun TransfersScreen(
             )
         }
     ) { padding ->
+        val layoutDirection = LocalLayoutDirection.current
+        val startPad = padding.calculateStartPadding(layoutDirection)
+        val endPad = padding.calculateEndPadding(layoutDirection)
         val isEmpty = state.active.isEmpty() && state.paused.isEmpty() &&
                 state.failed.isEmpty() && state.completed.isEmpty()
-        if (isEmpty && !state.loading) {
-            EmptyState(
-                icon = Icons.Outlined.SwapVert,
-                title = stringResource(Res.string.transfers_no_transfers),
-                description = stringResource(Res.string.transfers_uploads_downloads_appear_here),
-                modifier = Modifier.padding(padding)
-            )
-            return@Scaffold
-        }
-        val activeTitle = stringResource(Res.string.transfers_section_active)
-        val pausedTitle = stringResource(Res.string.transfers_section_paused)
-        val finishedTitle = stringResource(Res.string.transfers_section_finished)
-        val failedTitle = failedSectionTitle(state.failed)
-        val rows = buildList {
-            listOf(
-                state.active to state.activeTotal,
-                state.paused to state.pausedTotal,
-                state.failed to state.failedTotal,
-                state.completed to state.completedTotal
-            ).forEach { (transfers, total) ->
-                if (transfers.isEmpty()) return@forEach
-                add(null)
-                addAll(transfers)
-                if (total > transfers.size) add(null)
-            }
-        }
-        val keyboard = rememberKeyboardCollection(listState) { rows.getOrNull(it) != null }
-        val shortcuts = CollectionShortcuts(
-            onDelete = { index ->
-                rows.getOrNull(index)
-                    ?.takeIf { it !in state.completed }
-                    ?.let { viewModel.cancel(it.id) }
-            },
-            onBack = onBack
-        )
-        val itemModifier: (TransferTask) -> Modifier = { transfer ->
-            Modifier.keyboardCollectionItem(keyboard, rows.indexOf(transfer))
-        }
-        val actionsFocusable: (TransferTask) -> Boolean = { transfer ->
-            keyboard.current == rows.indexOf(transfer)
-        }
-        LazyColumn(
-            state = listState,
+
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .keyboardCollection(keyboard, rows.count { it != null }, shortcuts),
-            contentPadding = padding.add(horizontal = 16.dp, top = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(top = padding.calculateTopPadding())
         ) {
-            section("active", activeTitle, state.active, state.activeTotal) { transfer ->
-                TransferRow(
-                    transfer = transfer,
-                    primaryIcon = Icons.Filled.Pause,
-                    primaryLabel = stringResource(Res.string.common_pause),
-                    onPrimary = { viewModel.pause(transfer.id) },
-                    onCancel = { viewModel.cancel(transfer.id) },
-                    actionsFocusable = actionsFocusable(transfer),
-                    modifier = itemModifier(transfer)
+            if (showBatteryBanner) {
+                BatteryOptimizationBanner(
+                    onAllow = { systemScreens.openBatteryOptimization() },
+                    modifier = Modifier.padding(
+                        start = startPad + CraftSpacing.Md,
+                        end = endPad + CraftSpacing.Md,
+                        top = CraftSpacing.Sm,
+                        bottom = CraftSpacing.Xs
+                    )
                 )
             }
-            section("paused", pausedTitle, state.paused, state.pausedTotal) { transfer ->
-                TransferRow(
-                    transfer = transfer,
-                    primaryIcon = Icons.Filled.PlayArrow,
-                    primaryLabel = stringResource(Res.string.common_resume),
-                    onPrimary = { viewModel.resume(transfer.id) },
-                    onCancel = { viewModel.cancel(transfer.id) },
-                    actionsFocusable = actionsFocusable(transfer),
-                    modifier = itemModifier(transfer)
+            if (isEmpty && !state.loading) {
+                CraftEmptyState(
+                    icon = Icons.Outlined.SwapVert,
+                    title = stringResource(Res.string.transfers_no_transfers),
+                    subtitle = stringResource(Res.string.transfers_uploads_downloads_appear_here),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(
+                            start = startPad,
+                            end = endPad,
+                            bottom = padding.calculateBottomPadding()
+                        )
                 )
-            }
-            section("failed", failedTitle, state.failed, state.failedTotal) { transfer ->
-                TransferRow(
-                    transfer = transfer,
-                    primaryIcon = Icons.Filled.Refresh,
-                    primaryLabel = stringResource(Res.string.common_retry),
-                    onPrimary = { viewModel.retry(transfer.id) },
-                    onCancel = { viewModel.cancel(transfer.id) },
-                    actionsFocusable = actionsFocusable(transfer),
-                    modifier = itemModifier(transfer)
+            } else {
+                val activeTitle = stringResource(Res.string.transfers_section_active)
+                val pausedTitle = stringResource(Res.string.transfers_section_paused)
+                val finishedTitle = stringResource(Res.string.transfers_section_finished)
+                val failedTitle = failedSectionTitle(state.failed)
+                val rows = buildList {
+                    listOf(
+                        state.active to state.activeTotal,
+                        state.paused to state.pausedTotal,
+                        state.failed to state.failedTotal,
+                        state.completed to state.completedTotal
+                    ).forEach { (transfers, total) ->
+                        if (transfers.isEmpty()) return@forEach
+                        add(null)
+                        addAll(transfers)
+                        if (total > transfers.size) add(null)
+                    }
+                }
+                val keyboard = rememberKeyboardCollection(listState) { rows.getOrNull(it) != null }
+                val shortcuts = CollectionShortcuts(
+                    onDelete = { index ->
+                        rows.getOrNull(index)
+                            ?.takeIf { it !in state.completed }
+                            ?.let { viewModel.cancel(it.id) }
+                    },
+                    onBack = onBack
                 )
+                val itemModifier: (TransferTask) -> Modifier = { transfer ->
+                    Modifier.keyboardCollectionItem(keyboard, rows.indexOf(transfer))
+                }
+                val actionsFocusable: (TransferTask) -> Boolean = { transfer ->
+                    keyboard.current == rows.indexOf(transfer)
+                }
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .keyboardCollection(keyboard, rows.count { it != null }, shortcuts),
+                    contentPadding = PaddingValues(
+                        start = startPad + CraftSpacing.Md,
+                        end = endPad + CraftSpacing.Md,
+                        top = if (showBatteryBanner) CraftSpacing.Xs else CraftSpacing.Md,
+                        bottom = padding.calculateBottomPadding() + CraftSpacing.Md
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(CraftSpacing.Sm)
+                ) {
+                    section("active", activeTitle, state.active, state.activeTotal) { transfer ->
+                        TransferRow(
+                            transfer = transfer,
+                            primaryIcon = Icons.Filled.Pause,
+                            primaryLabel = stringResource(Res.string.common_pause),
+                            onPrimary = { viewModel.pause(transfer.id) },
+                            onCancel = { viewModel.cancel(transfer.id) },
+                            actionsFocusable = actionsFocusable(transfer),
+                            modifier = itemModifier(transfer)
+                        )
+                    }
+                    section("paused", pausedTitle, state.paused, state.pausedTotal) { transfer ->
+                        TransferRow(
+                            transfer = transfer,
+                            primaryIcon = Icons.Filled.PlayArrow,
+                            primaryLabel = stringResource(Res.string.common_resume),
+                            onPrimary = { viewModel.resume(transfer.id) },
+                            onCancel = { viewModel.cancel(transfer.id) },
+                            actionsFocusable = actionsFocusable(transfer),
+                            modifier = itemModifier(transfer)
+                        )
+                    }
+                    section("failed", failedTitle, state.failed, state.failedTotal) { transfer ->
+                        TransferRow(
+                            transfer = transfer,
+                            primaryIcon = Icons.Filled.Refresh,
+                            primaryLabel = stringResource(Res.string.common_retry),
+                            onPrimary = { viewModel.retry(transfer.id) },
+                            onCancel = { viewModel.cancel(transfer.id) },
+                            actionsFocusable = actionsFocusable(transfer),
+                            modifier = itemModifier(transfer)
+                        )
+                    }
+                    section("finished", finishedTitle, state.completed, state.completedTotal) { transfer ->
+                        TransferRow(transfer = transfer, modifier = itemModifier(transfer))
+                    }
+                }
             }
-            section("finished", finishedTitle, state.completed, state.completedTotal) { transfer ->
-                TransferRow(transfer = transfer, modifier = itemModifier(transfer))
+        }
+    }
+}
+
+@Composable
+private fun BatteryOptimizationBanner(
+    onAllow: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CraftShapes.Card,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = CraftSpacing.Md,
+                    end = CraftSpacing.Xs,
+                    top = CraftSpacing.Xxs,
+                    bottom = CraftSpacing.Xxs
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(CraftSpacing.Sm))
+            Text(
+                text = "Background uploads may pause when screen is off",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onAllow) {
+                Text("Allow")
             }
         }
     }
@@ -311,7 +426,7 @@ private fun LazyListScope.section(
             text = title,
             style = MaterialTheme.typography.titleSmall,
             modifier = Modifier
-                .padding(top = 8.dp, bottom = 2.dp)
+                .padding(top = CraftSpacing.Xs, bottom = CraftSpacing.Xxs)
                 .semantics { heading() }
         )
     }
@@ -328,7 +443,7 @@ private fun LazyListScope.section(
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 4.dp)
+                    .padding(top = CraftSpacing.Xxs, bottom = CraftSpacing.Xxs)
             )
         }
     }
@@ -351,12 +466,12 @@ private fun failedSectionTitle(failed: List<TransferTask>): String {
 private fun transferRate(transfer: TransferTask): String {
     val stage = transfer.stage
     if (stage != null) {
-        return stringResource(
-            when (stage) {
-                TransferStage.SEALING -> Res.string.transfer_stage_sealing
-                TransferStage.JOINING -> Res.string.transfer_stage_joining
-            }
-        )
+        val lang = if (isBengaliUi()) AppLanguage.BENGALI else AppLanguage.ENGLISH
+        return when (stage) {
+            TransferStage.SEALING -> stringResource(Res.string.transfer_stage_sealing)
+            TransferStage.JOINING -> stringResource(Res.string.transfer_stage_joining)
+            TransferStage.SAVING -> bi("Saving", "সংরক্ষণ হচ্ছে", lang)
+        }
     }
     if (transfer.state != TransferState.RUNNING || transfer.speedBytesPerSecond <= 0) return ""
     val speed = Formatters.speed(transfer.speedBytesPerSecond)
@@ -376,18 +491,19 @@ private fun TransferRow(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val actions = Modifier.focusProperties { canFocus = actionsFocusable }
-    Card(
-        shape = MaterialTheme.shapes.large,
+    CraftCard(
+        shape = CraftShapes.Card,
+        contentPadding = PaddingValues(CraftSpacing.CardPadding),
         modifier = modifier
             .semantics(mergeDescendants = true) {}
-            .clip(MaterialTheme.shapes.large)
+            .clip(CraftShapes.Card)
             .indication(interactionSource, ripple())
             .focusable(interactionSource = interactionSource)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TransferThumbnail(transfer = transfer)
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(CraftSpacing.Sm))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = transfer.displayName,
@@ -443,13 +559,13 @@ private fun TransferRow(
             if (transfer.state == TransferState.RUNNING ||
                 transfer.state == TransferState.PAUSED
             ) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(CraftSpacing.Sm))
                 LinearWavyProgressIndicator(
                     progress = { transfer.progress },
                     amplitude = { if (transfer.state == TransferState.RUNNING) 1f else 0f },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(CraftSpacing.Xs))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

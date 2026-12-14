@@ -72,8 +72,6 @@ internal class FakeTelegram : TelegramClient by unused() {
         folderStateFile!!.writeText(json)
     }
 
-    override suspend fun sendTextMessage(chatId: Long, text: String): Long? = 12345L
-
     override suspend fun ensureStorageChat(knownChatId: Long?): Long = TEST_CHAT
 
     override suspend fun fetchDocuments(

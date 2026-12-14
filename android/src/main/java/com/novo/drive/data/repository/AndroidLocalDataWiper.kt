@@ -5,6 +5,8 @@ import com.novo.drive.core.common.SafeLog
 import com.novo.drive.data.local.database.IplusDriveDatabase
 import com.novo.drive.domain.repository.CacheRepository
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Rows point at messages in a channel the next account cannot read, so logging out leaves no index;
@@ -20,11 +22,13 @@ class AndroidLocalDataWiper(
         runCatching { cacheRepository.clearAll() }
             .onFailure { SafeLog.w(TAG, "Cache clear failed during wipe", it) }
 
-        runCatching { database.clearAllTables() }
-            .onFailure { SafeLog.w(TAG, "Database clear failed during wipe", it) }
+        withContext(Dispatchers.IO) {
+            runCatching { database.clearAllTables() }
+                .onFailure { SafeLog.w(TAG, "Database clear failed during wipe", it) }
 
-        for (name in APP_DIRECTORIES) {
-            runCatching { File(context.filesDir, name).deleteRecursively() }
+            for (name in APP_DIRECTORIES) {
+                runCatching { File(context.filesDir, name).deleteRecursively() }
+            }
         }
         SafeLog.d(TAG, "Local drive data cleared")
     }
@@ -32,7 +36,7 @@ class AndroidLocalDataWiper(
     private companion object {
         const val TAG = "LocalDataWiper"
 
-        /** Import staging and generated previews; the key store is left alone. */
-        val APP_DIRECTORIES = listOf("imports", "previews")
+        /** Import staging, generated previews, and local wrapped keys. */
+        val APP_DIRECTORIES = listOf("imports", "previews", "keys")
     }
 }

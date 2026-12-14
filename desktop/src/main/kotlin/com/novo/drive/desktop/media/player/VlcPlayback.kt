@@ -2,7 +2,10 @@ package com.novo.drive.desktop.media.player
 
 import com.novo.drive.core.common.SafeLog
 import com.sun.jna.NativeLibrary
+import com.sun.jna.Platform
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import uk.co.caprica.vlcj.binding.support.runtime.RuntimeUtil
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
 
@@ -12,7 +15,10 @@ import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
  */
 object VlcPlayback {
 
+    private val initialized = AtomicBoolean(false)
+
     val factory: MediaPlayerFactory? by lazy {
+        initialized.set(true)
         runCatching { createFactory() }
             .onFailure { SafeLog.w(TAG, "Inline playback unavailable: ${it.message}") }
             .getOrNull()
@@ -20,16 +26,31 @@ object VlcPlayback {
 
     val available: Boolean get() = factory != null
 
+    fun release() {
+        if (initialized.compareAndSet(true, false)) {
+            runCatching { factory?.release() }
+        }
+    }
+
     private fun createFactory(): MediaPlayerFactory {
         val bundle = bundled()
-        return if (bundle != null) {
-            bundle.plugins?.let { setPluginPath(it) }
-            NativeLibrary.addSearchPath("libvlc", bundle.libraries.absolutePath)
-            NativeLibrary.addSearchPath("libvlccore", bundle.libraries.absolutePath)
-            MediaPlayerFactory(null as NativeDiscovery?, LIBVLC_ARGS)
-        } else {
-            MediaPlayerFactory(NativeDiscovery(), LIBVLC_ARGS)
+        if (bundle != null) {
+            val bundledFactory = runCatching {
+                bundle.plugins?.let { setPluginPath(it) }
+                val vlcName = RuntimeUtil.getLibVlcLibraryName()
+                val vlcCoreName = RuntimeUtil.getLibVlcCoreLibraryName()
+                NativeLibrary.addSearchPath(vlcName, bundle.libraries.absolutePath)
+                NativeLibrary.addSearchPath(vlcCoreName, bundle.libraries.absolutePath)
+                if (Platform.isMac()) {
+                    runCatching { NativeLibrary.getInstance(vlcCoreName) }
+                }
+                MediaPlayerFactory(null as NativeDiscovery?, LIBVLC_ARGS)
+            }.onFailure {
+                SafeLog.w(TAG, "Bundled libVLC failed (${it.message}); falling back to system discovery")
+            }.getOrNull()
+            if (bundledFactory != null) return bundledFactory
         }
+        return MediaPlayerFactory(NativeDiscovery(), LIBVLC_ARGS)
     }
 
     private fun bundled(): VlcBundle? {
@@ -45,7 +66,8 @@ object VlcPlayback {
     }
 
     private fun appImageBundle(): VlcBundle? {
-        val libraries = System.getenv("APPDIR")?.let { File(it, "usr/lib") } ?: return null
+        val libraries = System.getenv("APPDIR")?.takeIf { it.isNotBlank() }?.let { File(it, "usr/lib") }
+            ?: return null
         if (!File(libraries, "libvlc.so.5").exists()) return null
         return VlcBundle(libraries, File(libraries, "vlc/plugins").takeIf { it.isDirectory })
     }

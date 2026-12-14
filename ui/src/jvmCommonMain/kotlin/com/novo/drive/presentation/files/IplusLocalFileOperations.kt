@@ -40,25 +40,57 @@ object IplusLocalFileOperations {
         }
     }
 
+    private fun canonicalSafe(file: File): File = runCatching { file.canonicalFile }.getOrElse { file.absoluteFile }
+
+    private fun isSameOrDescendant(source: File, destination: File): Boolean {
+        val srcPath = canonicalSafe(source).toPath().normalize()
+        val destPath = canonicalSafe(destination).toPath().normalize()
+        return destPath == srcPath || (source.isDirectory && destPath.startsWith(srcPath))
+    }
+
+    /**
+     * Generates a unique destination file in [targetDir] if a file named [sourceName] already exists.
+     */
+    fun resolveUniqueCopyDestination(targetDir: File, source: File): File {
+        val initial = File(targetDir, source.name)
+        if (!initial.exists()) return initial
+        val isDir = source.isDirectory
+        val baseName = if (isDir) source.name else source.nameWithoutExtension
+        val ext = if (isDir || source.extension.isEmpty()) "" else ".${source.extension}"
+        var index = 1
+        while (true) {
+            val candidate = File(targetDir, "$baseName ($index)$ext")
+            if (!candidate.exists()) return candidate
+            index++
+        }
+    }
+
     /**
      * High-speed Zero-Copy Kernel DMA Transfer via Linux sendfile(2) / FileChannel.
      */
     suspend fun copyFileZeroCopy(source: File, destination: File): Boolean = withContext(Dispatchers.IO) {
         runCatching {
+            if (!source.exists()) return@runCatching false
+            if (isSameOrDescendant(source, destination)) return@runCatching false
             if (source.isDirectory) {
                 copyDirectoryRecursively(source, destination)
             } else {
                 destination.parentFile?.mkdirs()
+                var expectedSize = 0L
+                var transferred = 0L
                 FileInputStream(source).channel.use { srcChannel ->
                     FileOutputStream(destination).channel.use { destChannel ->
-                        val size = srcChannel.size()
-                        var transferred = 0L
-                        while (transferred < size) {
-                            val count = destChannel.transferFrom(srcChannel, transferred, size - transferred)
+                        expectedSize = srcChannel.size()
+                        while (transferred < expectedSize) {
+                            val count = destChannel.transferFrom(srcChannel, transferred, expectedSize - transferred)
                             if (count <= 0) break
                             transferred += count
                         }
                     }
+                }
+                if (transferred < expectedSize) {
+                    runCatching { destination.delete() }
+                    return@runCatching false
                 }
                 destination.setLastModified(source.lastModified())
                 true
@@ -68,14 +100,18 @@ object IplusLocalFileOperations {
 
     private suspend fun copyDirectoryRecursively(sourceDir: File, destDir: File): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            if (!destDir.exists()) destDir.mkdirs()
-            sourceDir.listFiles()?.forEach { child ->
+            if (!sourceDir.exists() || !sourceDir.isDirectory) return@runCatching false
+            if (isSameOrDescendant(sourceDir, destDir)) return@runCatching false
+            if (!destDir.exists() && !destDir.mkdirs()) return@runCatching false
+            val children = sourceDir.listFiles() ?: return@runCatching false
+            for (child in children) {
                 val target = File(destDir, child.name)
-                if (child.isDirectory) {
+                val ok = if (child.isDirectory) {
                     copyDirectoryRecursively(child, target)
                 } else {
                     copyFileZeroCopy(child, target)
                 }
+                if (!ok) return@runCatching false
             }
             true
         }.getOrDefault(false)
@@ -85,11 +121,15 @@ object IplusLocalFileOperations {
      * Atomic POSIX move if on same filesystem; otherwise zero-copy fallback with delete.
      */
     suspend fun moveFile(source: File, destination: File): Boolean = withContext(Dispatchers.IO) {
+        if (!source.exists()) return@withContext false
+        val srcCanon = canonicalSafe(source).toPath().normalize()
+        val destCanon = canonicalSafe(destination).toPath().normalize()
+        if (srcCanon == destCanon) return@withContext true
+        if (source.isDirectory && destCanon.startsWith(srcCanon)) return@withContext false
         if (source.renameTo(destination)) return@withContext true
         val copied = copyFileZeroCopy(source, destination)
         if (copied) {
             deleteRecursivelySafe(source)
-            true
         } else {
             false
         }

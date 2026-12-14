@@ -21,6 +21,7 @@ import com.novo.drive.data.remote.telegram.RemoteFolderState
 import com.novo.drive.data.remote.telegram.RemoteFolderTombstone
 import com.novo.drive.domain.repository.SettingsRepository
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,36 +42,153 @@ class FolderStateSynchronizer(
 ) {
 
     private val mutex = Mutex()
+    private val indexMessageIds = ConcurrentHashMap<Long, Long>()
 
     @Volatile
     var indexMessageId: Long? = null
         private set
 
+    fun indexMessageIdFor(chatId: Long): Long? = indexMessageIds[chatId]
+
     /**
      * A document unreadable without the content key is replaced, since waiting for that key would
      * block every folder change.
      */
-    suspend fun push() = mutex.withLock { publish(pointIndexAt = null) }
+    suspend fun push(): Long = mutex.withLock { publish(pointIndexAt = null) }
 
-    suspend fun pointIndexAt(messageId: Long) = mutex.withLock { publish(pointIndexAt = messageId) }
+    suspend fun pointIndexAt(messageId: Long): Long = mutex.withLock { publish(pointIndexAt = messageId) }
 
-    private suspend fun publish(pointIndexAt: Long?) {
-        val chatId = storageChatId()
-        val existing = findStateDocuments(chatId)
+    /**
+     * Reads remote folder states from [sourceChatId] and [targetChatId], merges them via
+     * [FolderStateMerge] and [FolderMerger] semantics, and publishes the combined state to
+     * [targetChatId] (guarded by [TelegramUploadEvent.Completed]).
+     */
+    suspend fun mergeRemoteStates(sourceChatId: Long, targetChatId: Long): Int = mutex.withLock {
+        if (sourceChatId == targetChatId) return@withLock 0
+        val sourceDocs = findStateDocuments(sourceChatId)
+        val sourceRemote = readCombinedState(sourceDocs, label = "Source")
+        if (sourceRemote == null || (sourceRemote.folders.isEmpty() && sourceRemote.deleted.isEmpty())) {
+            return@withLock 0
+        }
+
+        val targetDocs = findStateDocuments(targetChatId)
+        val targetRemote = readCombinedState(targetDocs, label = "Target")
+
+        val cutoff = deletionCutoff()
+        val remoteMerged = FolderStateMerge.merge(
+            local = sourceRemote.folders,
+            localDeleted = sourceRemote.deleted,
+            remote = targetRemote,
+            keepDeletionsSince = cutoff
+        )
+        val withLocalTarget = FolderStateMerge.merge(
+            local = folderDao.allFolders(targetChatId).map { it.toEntry() },
+            localDeleted = tombstoneDao.inChat(targetChatId).map {
+                RemoteFolderTombstone(it.id, it.deletedAt)
+            },
+            remote = remoteMerged,
+            keepDeletionsSince = cutoff
+        )
+        val deduplicated = deduplicateRemoteFolders(withLocalTarget, System.currentTimeMillis())
+            .copy(
+                indexMessageId = targetRemote?.indexMessageId,
+                extra = sourceRemote.extra + targetRemote?.extra.orEmpty()
+            )
+
+        val prefs = settingsRepository.preferences.first()
+        if (prefs.storageChatId == targetChatId || folderDao.allFolders(targetChatId).isNotEmpty()) {
+            applyLocally(targetChatId, deduplicated)
+        }
+
+        uploadState(targetChatId, deduplicated, targetDocs)
+        tombstoneDao.deleteOlderThan(cutoff)
+        recordIndexMessageId(targetChatId, deduplicated.indexMessageId)
+        deduplicated.folders.size
+    }
+
+    private suspend fun readCombinedState(
+        documents: List<RemoteDocument>,
+        label: String
+    ): RemoteFolderState? {
         var remote: RemoteFolderState? = null
-        for (document in existing) {
+        for (document in documents) {
             when (val read = read(document)) {
                 is RemoteFolderRead.Ok -> remote = combined(remote, read.state)
-                RemoteFolderRead.Unreadable -> SafeLog.w(TAG, "Folder state unreadable, replacing it")
-                RemoteFolderRead.Unavailable -> error("Folder state download failed")
+                RemoteFolderRead.Unreadable -> SafeLog.w(TAG, "$label folder state unreadable, replacing it")
+                RemoteFolderRead.Unavailable -> throw TelegramException(500, "$label folder state download failed")
             }
         }
+        return remote
+    }
+
+    private fun deduplicateRemoteFolders(
+        state: RemoteFolderState,
+        now: Long
+    ): RemoteFolderState {
+        var folders = state.folders.toMutableList()
+        val deletions = state.deleted.associateBy { it.id }.toMutableMap()
+        repeat(MAX_DEPTH) {
+            val duplicateGroups = folders
+                .filter { it.trashedAt == null }
+                .groupBy { it.parentId to it.name.lowercase() }
+                .values
+                .filter { it.size > 1 }
+            if (duplicateGroups.isEmpty()) {
+                return state.copy(
+                    folders = folders,
+                    deleted = deletions.values.toList()
+                )
+            }
+            val loserToSurvivor = mutableMapOf<String, String>()
+            for (group in duplicateGroups) {
+                val ordered = group.sortedWith(compareBy<RemoteFolderEntry>({ it.createdAt }, { it.id }))
+                val survivor = ordered.first()
+                ordered.drop(1).forEach { loser ->
+                    loserToSurvivor[loser.id] = survivor.id
+                    deletions[loser.id] = RemoteFolderTombstone(loser.id, now)
+                }
+            }
+            folders = folders
+                .filter { it.id !in loserToSurvivor }
+                .map { entry ->
+                    val newParent = entry.parentId?.let { loserToSurvivor[it] ?: it }
+                    val newPreTrash = entry.preTrashParentId?.let { loserToSurvivor[it] ?: it }
+                    if (newParent != entry.parentId || newPreTrash != entry.preTrashParentId) {
+                        entry.copy(
+                            parentId = newParent,
+                            preTrashParentId = newPreTrash,
+                            changedAt = maxOf(entry.clock, now)
+                        )
+                    } else {
+                        entry
+                    }
+                }
+                .toMutableList()
+        }
+        return state.copy(folders = folders, deleted = deletions.values.toList())
+    }
+
+    private suspend fun publish(pointIndexAt: Long?): Long {
+        val chatId = storageChatId()
+        val existing = findStateDocuments(chatId)
+        val remote = readCombinedState(existing, label = "Folder")
         val state = merged(chatId, remote).copy(
             indexMessageId = pointIndexAt ?: remote?.indexMessageId,
             extra = remote?.extra.orEmpty()
         )
         applyLocally(chatId, state)
+        uploadState(chatId, state, existing)
+        tombstoneDao.deleteOlderThan(deletionCutoff())
+        recordIndexMessageId(chatId, state.indexMessageId)
+        return chatId
+    }
 
+    private suspend fun uploadState(
+        chatId: Long,
+        state: RemoteFolderState,
+        existing: List<RemoteDocument>
+    ) {
+        storagePaths.cacheDir.mkdirs()
         val staging = File(storagePaths.cacheDir, RemoteFolderState.FILE_NAME)
         val payload = FolderStateCodec.encode(state).toByteArray(Charsets.UTF_8)
         val prefs = settingsRepository.preferences.first()
@@ -78,6 +196,7 @@ class FolderStateSynchronizer(
             if (prefs.encryptFiles && prefs.keyBackupCreated) seal(payload) else payload
         )
         try {
+            var completed = false
             telegramClient.uploadDocument(
                 chatId = chatId,
                 localPath = staging.absolutePath,
@@ -85,7 +204,10 @@ class FolderStateSynchronizer(
                 mimeType = "application/json",
                 caption = RemoteFolderState.MARKER
             ).collect { event ->
-                if (event is TelegramUploadEvent.Completed) Unit
+                if (event is TelegramUploadEvent.Completed) completed = true
+            }
+            if (!completed) {
+                throw TelegramException(500, "Folder state upload ended without completion")
             }
             if (existing.isNotEmpty()) {
                 telegramClient.deleteMessages(chatId, existing.map { it.messageId })
@@ -93,8 +215,15 @@ class FolderStateSynchronizer(
         } finally {
             staging.delete()
         }
-        tombstoneDao.deleteOlderThan(deletionCutoff())
-        indexMessageId = state.indexMessageId
+    }
+
+    private fun recordIndexMessageId(chatId: Long, messageId: Long?) {
+        if (messageId != null) {
+            indexMessageIds[chatId] = messageId
+        } else {
+            indexMessageIds.remove(chatId)
+        }
+        indexMessageId = messageId
     }
 
     /**
@@ -121,15 +250,15 @@ class FolderStateSynchronizer(
 
     /** Never publishes, so applying other devices' changes cannot echo back. */
     suspend fun pull(): Int = mutex.withLock {
-        if (folderDao.pendingPublishCount() > 0) return@withLock 0
         val chatId = storageChatId()
+        if (folderDao.pendingPublishCount(chatId) > 0) return@withLock 0
         var remote: RemoteFolderState? = null
         for (document in findStateDocuments(chatId)) {
             val read = read(document) as? RemoteFolderRead.Ok ?: continue
             remote = combined(remote, read.state)
         }
         val found = remote ?: return@withLock 0
-        indexMessageId = found.indexMessageId
+        recordIndexMessageId(chatId, found.indexMessageId)
         applyLocally(chatId, merged(chatId, found))
     }
 
@@ -213,7 +342,12 @@ class FolderStateSynchronizer(
             changed++
         }
 
-        tombstoneDao.deleteExcept(chatId, state.deleted.map { it.id })
+        val keepIds = state.deleted.map { it.id }.toSet()
+        tombstoneDao.inChat(chatId)
+            .map { it.id }
+            .filterNot { it in keepIds }
+            .chunked(SQL_BATCH)
+            .forEach { tombstoneDao.deleteByIds(it) }
         tombstoneDao.upsert(
             state.deleted.map { FolderTombstoneEntity(it.id, chatId, it.deletedAt) }
         )
@@ -285,18 +419,13 @@ class FolderStateSynchronizer(
         var pages = 0
         var pagesAfterFirst = 0
         while (pages++ < MAX_PAGES) {
-            val page = try {
-                telegramClient.fetchDocuments(chatId, fromMessageId, PAGE_SIZE)
-            } catch (e: TelegramException) {
-                SafeLog.w(TAG, "Folder state lookup failed: ${e.code}")
-                break
-            }
+            val page = telegramClient.fetchDocuments(chatId, fromMessageId, PAGE_SIZE)
             found += page.documents.filter {
                 it.fileName == RemoteFolderState.FILE_NAME ||
                         it.caption.startsWith(RemoteFolderState.MARKER)
             }
             if (found.isNotEmpty() && pagesAfterFirst++ >= EXTRA_PAGES) break
-            if (page.nextFromMessageId == 0L) break
+            if (page.nextFromMessageId == 0L || page.nextFromMessageId == fromMessageId) break
             fromMessageId = page.nextFromMessageId
         }
         val newest = found.maxByOrNull { it.messageId } ?: return emptyList()
@@ -322,6 +451,7 @@ class FolderStateSynchronizer(
         private const val MAX_DEPTH = 64
         private const val EXTRA_PAGES = 1
         private const val SAME_BURST_SECONDS = 600
+        private const val SQL_BATCH = 500
         private const val DELETION_RETENTION_MS = 180L * 24 * 60 * 60 * 1000
     }
 }

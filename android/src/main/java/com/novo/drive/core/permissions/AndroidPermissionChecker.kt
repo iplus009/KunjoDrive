@@ -15,9 +15,23 @@ class AndroidPermissionChecker(
     override fun isGranted(permission: AppPermission): Boolean = when {
         permission == AppPermission.UNRESTRICTED_BATTERY -> ignoresBatteryOptimizations()
         permission.isSpecialAccess -> hasAllFilesAccess()
-        else -> permission.manifestPermission?.let {
-            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
-        } ?: true
+        else -> {
+            val direct = permission.manifestPermission?.let {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            } ?: true
+            direct || hasPartialVisualMediaAccess(permission)
+        }
+    }
+
+    private fun hasPartialVisualMediaAccess(permission: AppPermission): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        if (permission != AppPermission.MEDIA_IMAGES && permission != AppPermission.MEDIA_VIDEO) {
+            return false
+        }
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     override fun hasAllFilesAccess(): Boolean = when {

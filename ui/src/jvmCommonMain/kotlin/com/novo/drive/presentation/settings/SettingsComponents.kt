@@ -83,7 +83,7 @@ fun SettingsSwitchRow(
 @Composable
 fun SettingsClickRow(
     title: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     subtitle: String? = null,
     titleColor: Color? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -92,7 +92,10 @@ fun SettingsClickRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(
+                if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick)
+                else Modifier
+            )
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

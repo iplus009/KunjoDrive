@@ -11,7 +11,6 @@ import com.novo.drive.data.local.dao.FileDao
 import com.novo.drive.data.local.dao.FilePartDao
 import com.novo.drive.data.local.dao.FolderDao
 import com.novo.drive.data.local.dao.FolderTombstoneDao
-import com.novo.drive.data.local.dao.IplusMessageDao
 import com.novo.drive.data.local.dao.OcrTextDao
 import com.novo.drive.data.local.dao.PendingDeleteDao
 import com.novo.drive.data.local.dao.ProxyDao
@@ -27,9 +26,6 @@ import com.novo.drive.data.local.entity.FileEntity
 import com.novo.drive.data.local.entity.FilePartEntity
 import com.novo.drive.data.local.entity.FolderEntity
 import com.novo.drive.data.local.entity.FolderTombstoneEntity
-import com.novo.drive.data.local.entity.IplusMessageContactEntity
-import com.novo.drive.data.local.entity.IplusMessageEntity
-import com.novo.drive.data.local.entity.IplusMessageGroupEntity
 import com.novo.drive.data.local.entity.OcrTextEntity
 import com.novo.drive.data.local.entity.PendingDeleteEntity
 import com.novo.drive.data.local.entity.ProxyEntity
@@ -53,12 +49,9 @@ import com.novo.drive.data.local.entity.TransferEntity
         ProxyEntity::class,
         FolderTombstoneEntity::class,
         FamilyMemberEntity::class,
-        OcrTextEntity::class,
-        IplusMessageContactEntity::class,
-        IplusMessageEntity::class,
-        IplusMessageGroupEntity::class
+        OcrTextEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = true
 )
 @ConstructedBy(IplusDriveDatabaseConstructor::class)
@@ -77,7 +70,6 @@ abstract class IplusDriveDatabase : RoomDatabase() {
     abstract fun folderTombstoneDao(): FolderTombstoneDao
     abstract fun familyDao(): FamilyDao
     abstract fun ocrTextDao(): OcrTextDao
-    abstract fun iplusMessageDao(): IplusMessageDao
 
     companion object {
         const val NAME = "novodrive.db"

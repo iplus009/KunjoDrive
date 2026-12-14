@@ -82,7 +82,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -91,7 +94,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
+import coil3.compose.AsyncImage
 import androidx.core.net.toUri
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -111,6 +114,7 @@ import com.novo.drive.presentation.common.add
 import com.novo.drive.presentation.common.normalizeUrl
 import com.novo.drive.presentation.common.scaledBy
 import com.novo.drive.presentation.common.soleUrlOf
+import com.novo.drive.presentation.components.CollectShareHost
 import com.novo.drive.presentation.components.ConfirmDialog
 import com.novo.drive.presentation.components.EmptyState
 import com.novo.drive.presentation.components.ErrorState
@@ -170,7 +174,6 @@ import org.koin.compose.viewmodel.koinViewModel
 fun PreviewScreen(
     onBack: () -> Unit,
     onEditNote: (String, String) -> Unit,
-    onShareToDewanGram: ((String) -> Unit)? = null,
     viewModel: PreviewViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -180,9 +183,9 @@ fun PreviewScreen(
     val preferredSubtitleLanguage by
     viewModel.preferredSubtitleLanguage.collectAsStateWithLifecycle()
     val storedTextScale by viewModel.textScale.collectAsStateWithLifecycle()
+    val screenCaptureProtected by viewModel.screenCaptureProtected.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
-    val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
     val dataSourceFactory = koinInject<TelegramDataSourceFactory>()
 
     var renameTarget by remember { mutableStateOf<DriveFile?>(null) }
@@ -196,6 +199,7 @@ fun PreviewScreen(
     }
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+    CollectShareHost(session = viewModel.shareSession)
     LaunchedEffect(Unit) {
         viewModel.deleteConsentRequests.collect { request ->
             deleteConsentLauncher.launch(IntentSenderRequest.Builder(request).build())
@@ -210,7 +214,7 @@ fun PreviewScreen(
         return
     }
     if (state.files.isEmpty()) {
-        onBack()
+        LaunchedEffect(Unit) { onBack() }
         return
     }
 
@@ -228,7 +232,8 @@ fun PreviewScreen(
     val immersive = currentFile.category == FileCategory.IMAGE ||
             currentFile.category == FileCategory.VIDEO
     var chromeVisible by remember { mutableStateOf(true) }
-    val inPipMode by koinInject<PipController>().inPipMode.collectAsStateWithLifecycle()
+    val pipController = koinInject<PipController>()
+    val inPipMode by pipController.inPipMode.collectAsStateWithLifecycle()
     val chromeShown = (chromeVisible || !immersive) && !inPipMode
 
     val view = LocalView.current
@@ -243,9 +248,11 @@ fun PreviewScreen(
         else controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 
-    LaunchedEffect(currentFile.isEncrypted, activity) {
+    LaunchedEffect(currentFile.isEncrypted, screenCaptureProtected, activity) {
+        val secure = currentFile.isEncrypted || screenCaptureProtected
+        pipController.setSecureWindow(secure)
         val window = activity?.window ?: return@LaunchedEffect
-        if (currentFile.isEncrypted) {
+        if (secure) {
             window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE
@@ -255,10 +262,13 @@ fun PreviewScreen(
         }
     }
 
-    DisposableEffect(activity) {
+    DisposableEffect(activity, screenCaptureProtected) {
         onDispose {
+            pipController.setSecureWindow(screenCaptureProtected)
             val window = activity?.window ?: return@onDispose
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (!screenCaptureProtected) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
             WindowInsetsControllerCompat(window, view)
                 .show(WindowInsetsCompat.Type.systemBars())
             if (window.attributes.screenBrightness >= 0f) {
@@ -349,6 +359,14 @@ fun PreviewScreen(
                                 contentDescription = stringResource(Res.string.preview_file_info)
                             )
                         }
+                        if (currentFile.hasLocalCopy || currentFile.hasRemoteCopy) {
+                            IconButton(onClick = { viewModel.share(currentFile) }) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = stringResource(Res.string.preview_share_copy)
+                                )
+                            }
+                        }
                         if (!currentFile.hasRemoteCopy) {
                             IconButton(onClick = { viewModel.upload(currentFile) }) {
                                 Icon(
@@ -384,27 +402,12 @@ fun PreviewScreen(
                                         )
                                     }
                                 )
-                                DropdownMenuItem(
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    },
-                                    text = {
-                                        Text(
-                                            if (com.novo.drive.presentation.common.isBengaliUi()) "দেওয়ানগ্রামে পাঠান" else "Share to DewanGram",
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflow = false
-                                        onShareToDewanGram?.invoke(currentFile.localPath ?: currentFile.name)
-                                    }
-                                )
-                                if (currentFile.hasLocalCopy) {
+                                if (currentFile.hasLocalCopy || currentFile.hasRemoteCopy) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(Res.string.preview_share_copy)) },
                                         onClick = {
                                             showOverflow = false
-                                            shareFile(context, currentFile, shareChooserTitle)
+                                            viewModel.share(currentFile)
                                         }
                                     )
                                 }
@@ -417,7 +420,15 @@ fun PreviewScreen(
                                         }
                                     )
                                 }
-                                if (!currentFile.hasRemoteCopy) {
+                                if (currentFile.hasLocalCopy || currentFile.hasRemoteCopy) {
+                            IconButton(onClick = { viewModel.share(currentFile) }) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = stringResource(Res.string.preview_share_copy)
+                                )
+                            }
+                        }
+                        if (!currentFile.hasRemoteCopy) {
                                     DropdownMenuItem(
                                         text = {
                                             Text(if (com.novo.drive.presentation.common.isBengaliUi()) "📥 সেভ টু ড্রাইভ" else "Save to My Drive")
@@ -517,10 +528,7 @@ fun PreviewScreen(
     infoTarget?.let { file ->
         FileInfoSheet(
             file = file,
-            onDismiss = viewModel::dismissInfo,
-            onShareToDewanGram = { targetFile ->
-                onShareToDewanGram?.invoke(targetFile.localPath ?: targetFile.name)
-            }
+            onDismiss = viewModel::dismissInfo
         )
     }
 }
@@ -566,47 +574,64 @@ private fun PreviewPage(
     }
     when (content) {
         is PreviewContent.Loading -> LoadingState()
-        is PreviewContent.DownloadProgress -> Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 48.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = stringResource(Res.string.preview_preparing, file.name),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(bottom = 20.dp)
-            )
-            if (content.total > 0) {
-                LinearWavyProgressIndicator(
-                    progress = {
-                        (content.transferred.toFloat() / content.total).coerceIn(0f, 1f)
-                    },
-                    modifier = Modifier.fillMaxWidth()
+        is PreviewContent.DownloadProgress -> Box(modifier = Modifier.fillMaxSize()) {
+            val hasThumbnail = content.thumbnailModel != null
+            if (content.thumbnailModel != null) {
+                AsyncImage(
+                    model = content.thumbnailModel,
+                    contentDescription = file.name,
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
-            Text(
-                text = stringResource(
-                    Res.string.preview_progress_bytes,
-                    Formatters.bytes(content.transferred),
-                    Formatters.bytes(content.total)
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 12.dp)
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (hasThumbnail) Modifier.background(Color.Black.copy(alpha = 0.45f))
+                        else Modifier
+                    )
+                    .padding(horizontal = 48.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = stringResource(Res.string.preview_preparing, file.name),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (hasThumbnail) Color.White else MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 20.dp)
+                )
+                if (content.total > 0) {
+                    LinearWavyProgressIndicator(
+                        progress = {
+                            (content.transferred.toFloat() / content.total).coerceIn(0f, 1f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Text(
+                    text = stringResource(
+                        Res.string.preview_progress_bytes,
+                        Formatters.bytes(content.transferred),
+                        Formatters.bytes(content.total)
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (hasThumbnail) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
         }
 
         is PreviewContent.Image -> ZoomableImage(
             model = content.model,
+            thumbnailModel = content.thumbnailModel,
             contentDescription = file.name,
             onTap = onToggleChrome
         )
@@ -1003,26 +1028,6 @@ private const val SEPARATOR = "/"
 private const val ROW_FADE_MS = 180
 private const val CHEVRON_ROTATE_MS = 220
 private val INDENT_STEP = 16.dp
-
-private fun shareFile(context: Context, file: DriveFile, chooserTitle: String) {
-    val localPath = file.localPath ?: return
-    val uri = FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.fileprovider",
-        File(localPath)
-    )
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = file.mimeType
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(
-        Intent.createChooser(
-            intent,
-            chooserTitle
-        )
-    )
-}
 
 val PreviewTopBarHeight = 64.dp
 

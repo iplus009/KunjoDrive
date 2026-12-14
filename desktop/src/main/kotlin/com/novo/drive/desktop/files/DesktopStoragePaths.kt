@@ -9,11 +9,11 @@ class DesktopStoragePaths : AppStoragePaths {
         val os = System.getProperty("os.name").orEmpty().lowercase()
         val home = System.getProperty("user.home").orEmpty()
         val base = when {
-            os.contains("win") -> System.getenv("APPDATA")?.let(::File)
+            os.contains("win") -> System.getenv("APPDATA")?.takeIf { it.isNotBlank() }?.let(::File)
                 ?: File(home, "AppData/Roaming")
 
             os.contains("mac") -> File(home, "Library/Application Support")
-            else -> System.getenv("XDG_DATA_HOME")?.let(::File)
+            else -> System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
                 ?: File(home, ".local/share")
         }
         File(base, "NovoDrive").apply { mkdirs() }

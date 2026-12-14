@@ -227,9 +227,8 @@ fun FamilyDashboardScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = LocalIplusPalette.current
     val isBn = com.novo.drive.presentation.common.isBengaliUi()
-    val isLight = palette.theme == AppTheme.LIGHT
-    val primaryText = if (isLight) Color(0xFF0F172A) else Color.White
-    val secondaryText = if (isLight) Color(0xFF475569) else Color.White.copy(alpha = 0.70f)
+    val primaryText = MaterialTheme.colorScheme.onBackground
+    val secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
 
     val snackbarHostState = remember { SnackbarHostState() }
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
@@ -620,9 +619,9 @@ private fun FamilySlotCard(
                         Text(
                             text = when {
                                 active -> if (isBn) {
-                                    "সক্রিয় • কোটা ${Formatters.bytes((slot?.quotaBytes ?: 0L))} • ২ জিবি/ফাইল"
+                                    "সক্রিয় · কোটা ${Formatters.bytes(slot.quotaBytes)} · ২ জিবি/ফাইল"
                                 } else {
-                                    "Active • Quota ${Formatters.bytes((slot?.quotaBytes ?: 0L))} • 2 GB/file"
+                                    "Active · Quota ${Formatters.bytes(slot.quotaBytes)} · 2 GB/file"
                                 }
                                 expired -> if (isBn) "মেয়াদোত্তীর্ণ (Expired)" else "Expired"
                                 slot?.isRevoked == true -> if (isBn) "বাতিলকৃত (Revoked)" else "Revoked"
@@ -639,9 +638,9 @@ private fun FamilySlotCard(
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             when {
-                                active -> Color(0xFF00E676).copy(alpha = 0.18f)
-                                slot?.isRevoked == true || expired -> Color(0xFFFF5252).copy(alpha = 0.18f)
-                                else -> palette.accentPrimary.copy(alpha = 0.15f)
+                                active -> palette.accentSecondary.copy(alpha = 0.16f)
+                                slot?.isRevoked == true || expired -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+                                else -> palette.accentPrimary.copy(alpha = 0.14f)
                             }
                         )
                         .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -656,8 +655,8 @@ private fun FamilySlotCard(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
-                            active -> Color(0xFF00E676)
-                            slot?.isRevoked == true || expired -> Color(0xFFFF5252)
+                            active -> palette.accentSecondary
+                            slot?.isRevoked == true || expired -> MaterialTheme.colorScheme.error
                             else -> palette.accentPrimary
                         }
                     )
@@ -707,7 +706,7 @@ private fun FamilySlotCard(
                     GlassPillButton(
                         text = "Revoke",
                         icon = Icons.Filled.Block,
-                        accentColor = Color(0xFFFF5252),
+                        accentColor = MaterialTheme.colorScheme.error,
                         onClick = { if (!working) onRevoke() }
                     )
                 }
@@ -918,8 +917,10 @@ private fun ApproveFamilySessionDialog(
     onApprove: (String) -> Unit
 ) {
     val isBn = com.novo.drive.presentation.common.isBengaliUi()
+    val capabilities = com.novo.drive.presentation.platform.LocalPlatformCapabilities.current
     val clipboard = LocalClipboardManager.current
     val filePicker = com.novo.drive.presentation.platform.LocalFilePicker.current
+    val decodeScope = androidx.compose.runtime.rememberCoroutineScope()
     var link by remember { mutableStateOf("") }
     var qrError by remember { mutableStateOf<String?>(null) }
     var showLiveQrScanner by remember { mutableStateOf(false) }
@@ -982,17 +983,32 @@ private fun ApproveFamilySessionDialog(
                         onClick = {
                             qrError = null
                             filePicker.pick { result ->
-                                val path = (result as? com.novo.drive.presentation.platform.PickResult.Picked)?.path ?: return@pick
-                                val decoded = com.novo.drive.presentation.components.QrScannerBridge.decodeFromImageFile(path)
-                                if (decoded != null && decoded.contains("tg://login?token=")) {
-                                    link = extractSessionLink(decoded)
-                                    qrError = null
-                                } else {
-                                    qrError = if (isBn) {
-                                        "সেশন QR কোড পড়া যায়নি। স্পষ্ট ছবি দিন।"
-                                    } else {
-                                        "Could not decode session QR code. Please choose a clearer image."
+                                when (result) {
+                                    is com.novo.drive.presentation.platform.PickResult.Picked -> {
+                                        decodeScope.launch {
+                                            val decoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                com.novo.drive.presentation.components.QrScannerBridge.decodeFromImageFile(result.path)
+                                            }
+                                            if (decoded != null && decoded.contains("tg://login?token=")) {
+                                                link = extractSessionLink(decoded)
+                                                qrError = null
+                                            } else {
+                                                qrError = if (isBn) {
+                                                    "সেশন QR কোড পড়া যায়নি। স্পষ্ট ছবি দিন।"
+                                                } else {
+                                                    "Could not decode session QR code. Please choose a clearer image."
+                                                }
+                                            }
+                                        }
                                     }
+                                    com.novo.drive.presentation.platform.PickResult.Unreadable -> {
+                                        qrError = if (isBn) {
+                                            "নির্বাচিত ছবিটি পড়া যায়নি। অন্য ছবি বেছে নিন।"
+                                        } else {
+                                            "Could not read the selected image file."
+                                        }
+                                    }
+                                    com.novo.drive.presentation.platform.PickResult.Canceled -> Unit
                                 }
                             }
                         },
@@ -1001,12 +1017,14 @@ private fun ApproveFamilySessionDialog(
                     ) {
                         Text(if (isBn) "🖼️ ছবি থেকে" else "🖼️ From Image")
                     }
-                    FilledTonalButton(
-                        onClick = { showLiveQrScanner = true },
-                        shapes = ButtonDefaults.shapes(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (isBn) "📷 ক্যামেরা স্ক্যান" else "📷 Camera Scan")
+                    if (capabilities.supportsCameraQrScanner) {
+                        FilledTonalButton(
+                            onClick = { showLiveQrScanner = true },
+                            shapes = ButtonDefaults.shapes(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (isBn) "📷 ক্যামেরা স্ক্যান" else "📷 Camera Scan")
+                        }
                     }
                 }
                 qrError?.let { msg ->

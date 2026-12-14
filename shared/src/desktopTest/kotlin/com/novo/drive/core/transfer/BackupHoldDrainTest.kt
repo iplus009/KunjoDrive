@@ -160,7 +160,8 @@ class BackupHoldDrainTest {
                 unused(), unused(), database.filePartDao(), StreamCrypto(), unused(), unused()
             ),
             apkIconUploader = ApkIconUploader(unused(), unused(), StreamCrypto(), unused(), unused()),
-            localCopyDeleter = unused()
+            localCopyDeleter = unused(),
+            thumbnailMemoryCache = unused()
         )
         return TransferQueueDrainer(
             transferDao = transfers,

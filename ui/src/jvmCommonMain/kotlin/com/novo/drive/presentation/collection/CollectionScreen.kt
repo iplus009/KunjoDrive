@@ -20,31 +20,37 @@ import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.novo.drive.presentation.common.AppBackHandler
+import com.novo.drive.presentation.common.CollectSnackbarMessages
 import com.novo.drive.presentation.common.isInitialLoad
+import com.novo.drive.presentation.components.CollectShareHost
 import com.novo.drive.presentation.components.CollectionShortcuts
 import com.novo.drive.presentation.components.ConfirmDialog
-import com.novo.drive.presentation.components.EmptyState
 import com.novo.drive.presentation.components.FileListItem
 import com.novo.drive.presentation.components.FolderRow
 import com.novo.drive.presentation.components.LoadingState
+import com.novo.drive.presentation.components.craft.CraftEmptyState
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.components.keyboardCollection
 import com.novo.drive.presentation.components.keyboardCollectionItem
 import com.novo.drive.presentation.components.liftedTopAppBarColors
@@ -65,6 +71,7 @@ import com.novo.drive.resources.common_move_trash
 import com.novo.drive.resources.common_restore_trash_emptied
 import com.novo.drive.resources.common_select_all
 import com.novo.drive.resources.common_selection_count
+import com.novo.drive.resources.common_share
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -106,8 +113,12 @@ fun CollectionScreen(
 
     val listState = rememberLazyListState()
     val lifted by rememberToolbarLift(listState)
+    val snackbarHostState = remember { SnackbarHostState() }
+    CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+    CollectShareHost(session = viewModel.shareSession)
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = liftedTopAppBarColors(lifted),
@@ -154,6 +165,14 @@ fun CollectionScreen(
                         }
                     }
                     if (selectionMode) {
+                        if (selection.isNotEmpty() && folderSelection.isEmpty()) {
+                            IconButton(onClick = viewModel::shareSelected) {
+                                Icon(
+                                    Icons.Filled.Share,
+                                    contentDescription = stringResource(Res.string.common_share)
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = {
                                 if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
@@ -206,13 +225,13 @@ fun CollectionScreen(
             return@Scaffold
         }
         if (files.itemCount == 0 && folders.isEmpty()) {
-            EmptyState(
+            CraftEmptyState(
                 icon = viewModel.type.icon,
                 title = stringResource(
                     Res.string.collection_empty_title,
                     stringResource(viewModel.type.titleRes).lowercase()
                 ),
-                description = stringResource(viewModel.type.emptyMessageRes),
+                subtitle = stringResource(viewModel.type.emptyMessageRes),
                 modifier = Modifier.padding(padding)
             )
             return@Scaffold
@@ -263,10 +282,10 @@ fun CollectionScreen(
                 .keyboardCollection(keyboard, folders.size + files.itemCount, shortcuts)
                 .then(dragSelect),
             contentPadding = PaddingValues(
-                start = 8.dp,
-                end = 8.dp,
-                top = 8.dp,
-                bottom = 8.dp + padding.calculateBottomPadding()
+                start = CraftSpacing.Xs,
+                end = CraftSpacing.Xs,
+                top = CraftSpacing.Xs,
+                bottom = CraftSpacing.Xs + padding.calculateBottomPadding()
             )
         ) {
             itemsIndexed(folders, key = { _, it -> "folder-${it.id}" }) { index, folder ->

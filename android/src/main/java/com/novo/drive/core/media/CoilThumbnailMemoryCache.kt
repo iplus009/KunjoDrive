@@ -8,7 +8,10 @@ class CoilThumbnailMemoryCache(
 ) : ThumbnailMemoryCache {
 
     override fun remove(fileId: String) {
-        imageLoader.memoryCache?.remove(MemoryCache.Key(thumbnailCacheKey(fileId)))
+        val cache = imageLoader.memoryCache ?: return
+        for (bucket in ThumbnailBucket.entries) {
+            cache.remove(MemoryCache.Key(thumbnailCacheKey(fileId, bucket)))
+        }
     }
 
     override fun clear() {

@@ -14,6 +14,8 @@ import com.novo.drive.core.telegram.TelegramException
 import com.novo.drive.core.telegram.TelegramUploadEvent
 import com.novo.drive.domain.repository.KeyBackupRepository
 import com.novo.drive.domain.repository.SettingsRepository
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.io.File
 
@@ -43,12 +45,9 @@ class KeyBackupRepositoryImpl(
         val contentKey = wrappedKeyRepository.getOrCreate(CryptoKeys.CONTENT)
         val blob = keyBackupCodec.encode(contentKey, passphrase, hint)
 
-        previous?.let {
-            telegramClient.deleteMessages(chatId, listOf(it.messageId))
-        }
-
         val staging = File(storagePaths.cacheDir, KeyBackupCodec.BACKUP_FILE_NAME)
         staging.writeBytes(blob)
+        var uploaded = false
         try {
             telegramClient.uploadDocument(
                 chatId = chatId,
@@ -57,10 +56,20 @@ class KeyBackupRepositoryImpl(
                 mimeType = "application/octet-stream",
                 caption = BACKUP_MARKER
             ).collect { event ->
-                if (event is TelegramUploadEvent.Completed) Unit
+                if (event is TelegramUploadEvent.Completed) {
+                    uploaded = true
+                }
             }
         } finally {
             staging.delete()
+        }
+        if (!uploaded) {
+            return@runTelegram AppResult.Failure(
+                AppError.TelegramError(500, "Key backup upload did not complete")
+            )
+        }
+        previous?.let { prev ->
+            runCatching { telegramClient.deleteMessages(chatId, listOf(prev.messageId)) }
         }
         AppResult.Success(Unit)
     }
@@ -87,19 +96,32 @@ class KeyBackupRepositoryImpl(
         telegramClient.downloadDocument(document.remoteFileId).collect { event ->
             if (event is TelegramDownloadEvent.Completed) localPath = event.localPath
         }
-        return localPath?.let(::File)?.takeIf { it.exists() }?.readBytes()
+        val file = localPath?.let(::File)?.takeIf { it.exists() } ?: return null
+        return try {
+            file.readBytes()
+        } finally {
+            file.delete()
+        }
     }
 
     private suspend fun existingBackup(chatId: Long): RemoteDocument? {
         var fromMessageId = 0L
         var pages = 0
         while (pages++ < MAX_PAGES) {
-            val page = telegramClient.fetchDocuments(chatId, fromMessageId, PAGE_SIZE)
+            val page = try {
+                telegramClient.fetchDocuments(chatId, fromMessageId, PAGE_SIZE)
+            } catch (e: TelegramException) {
+                if (e.isRateLimit) {
+                    delay((((e.retryAfterSeconds ?: 5) + 1) * 1000L).milliseconds)
+                    continue
+                }
+                throw e
+            }
             page.documents.firstOrNull {
                 it.fileName == KeyBackupCodec.BACKUP_FILE_NAME ||
                         it.caption.startsWith(BACKUP_MARKER)
             }?.let { return it }
-            if (page.nextFromMessageId == 0L) return null
+            if (page.nextFromMessageId == 0L || page.nextFromMessageId == fromMessageId) return null
             fromMessageId = page.nextFromMessageId
         }
         return null
@@ -128,6 +150,6 @@ class KeyBackupRepositoryImpl(
     companion object {
         private const val BACKUP_MARKER = "#novodrive-keybackup"
         private const val PAGE_SIZE = 100
-        private const val MAX_PAGES = 200
+        private const val MAX_PAGES = 10_000
     }
 }

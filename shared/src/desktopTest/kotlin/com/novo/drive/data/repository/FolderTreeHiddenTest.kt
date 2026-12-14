@@ -81,6 +81,7 @@ class FolderTreeHiddenTest {
     private fun repository() = FileRepositoryImpl(
         fileDao = files,
         folderDao = folders,
+        filePartDao = unused(),
         publishScheduler = harness.scheduler,
         localCopyDeleter = unused(),
         telegramClient = unused(),
@@ -91,7 +92,8 @@ class FolderTreeHiddenTest {
         streamCrypto = StreamCrypto(),
         wrappedKeyRepository = unused(),
         settingsRepository = harness.settings,
-        fileImporter = unused()
+        fileImporter = unused(),
+        pendingDeleteDao = database.pendingDeleteDao()
     )
 
     private fun folder(id: String, parentId: String?, name: String) = FolderEntity(

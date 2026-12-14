@@ -2,6 +2,7 @@ package com.novo.drive.presentation.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -56,6 +58,10 @@ import com.novo.drive.domain.model.FileCategory
 import com.novo.drive.domain.repository.FileRepository
 import com.novo.drive.presentation.common.Formatters
 import com.novo.drive.presentation.common.IplusProtectedZipBundler
+import com.novo.drive.presentation.components.craft.CraftCard
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.platform.LocalFileSharer
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.info_added
@@ -88,8 +94,7 @@ import org.koin.compose.koinInject
 @Composable
 fun FileInfoSheet(
     file: DriveFile,
-    onDismiss: () -> Unit,
-    onShareToDewanGram: ((DriveFile) -> Unit)? = null
+    onDismiss: () -> Unit
 ) {
     val fileRepository: FileRepository = koinInject()
     val ocrIndexService: OcrIndexService = koinInject()
@@ -109,8 +114,16 @@ fun FileInfoSheet(
 
     var extractingOcr by remember { mutableStateOf(false) }
     var showZipDialog by remember { mutableStateOf(false) }
+    var showShareLinkDialog by remember { mutableStateOf(false) }
     var zipStatusMessage by remember { mutableStateOf<String?>(null) }
     val isBn = com.novo.drive.presentation.common.isBengaliUi()
+
+    if (showShareLinkDialog) {
+        ShareLinkDialog(
+            file = file,
+            onDismiss = { showShareLinkDialog = false }
+        )
+    }
 
     if (showZipDialog) {
         var zipPassword by remember { mutableStateOf("") }
@@ -119,7 +132,7 @@ fun FileInfoSheet(
             onDismissRequest = { if (!creatingZip) showZipDialog = false },
             title = { Text("Password-Protected AES-256 .ZIP") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(CraftSpacing.ItemGap)) {
                     Text(
                         text = if (isBn) {
                             "এই ফাইলটিকে শক্তিশালী AES-256 পাসওয়ার্ডযুক্ত .zip ফাইলে লক করে যেকোনো অ্যাপে শেয়ার করুন:"
@@ -151,14 +164,21 @@ fun FileInfoSheet(
                         }
                         creatingZip = true
                         scope.launch {
-                            val outDir = File(storagePaths.cacheDir, "protected_zips")
-                            val created = IplusProtectedZipBundler.createAes256Zip(
-                                outputDir = outDir,
-                                archiveBaseName = file.name.substringBeforeLast('.'),
-                                localFilePaths = listOf(path),
-                                password = zipPassword
-                            )
-                            creatingZip = false
+                            val created = try {
+                                val outDir = File(storagePaths.cacheDir, "protected_zips")
+                                IplusProtectedZipBundler.createAes256Zip(
+                                    outputDir = outDir,
+                                    archiveBaseName = file.name.substringBeforeLast('.'),
+                                    localFilePaths = listOf(path),
+                                    password = zipPassword
+                                )
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                null
+                            } finally {
+                                creatingZip = false
+                            }
                             showZipDialog = false
                             if (created != null) {
                                 fileSharer.share(
@@ -168,7 +188,7 @@ fun FileInfoSheet(
                                 )
                             } else {
                                 zipStatusMessage = if (isBn) {
-                                    "লোকাল কপি পাওয়া যায়নি। আগে ফাইলটি ডাউনলোড করুন।"
+                                    "পাসওয়ার্ড সুরক্ষিত জিপ তৈরি করা সম্ভব হয়নি।"
                                 } else {
                                     "Failed to create protected ZIP."
                                 }
@@ -204,11 +224,11 @@ fun FileInfoSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(horizontal = CraftSpacing.Xl, vertical = CraftSpacing.Xs)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Xs)
             ) {
                 Text(
                     text = file.name,
@@ -224,37 +244,23 @@ fun FileInfoSheet(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.Xxs)
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(CraftSpacing.Md))
 
-            // Primary Share to DewanGram Action Button
             FilledTonalButton(
-                onClick = {
-                    onDismiss()
-                    onShareToDewanGram?.invoke(file)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                onClick = { showShareLinkDialog = true },
+                shapes = ButtonDefaults.shapes(),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (isBn) "দেওয়ানগ্রামে পাঠান (Share to DewanGram)" else "Share to DewanGram",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
+                Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(CraftSizes.IconSm))
+                Spacer(Modifier.width(CraftSpacing.Xs))
+                Text(if (isBn) "শেয়ার লিংক তৈরি করুন" else "Share link")
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(CraftSpacing.Md))
 
             InfoRow(stringResource(Res.string.info_size), Formatters.bytes(file.sizeBytes))
             InfoRow(stringResource(Res.string.info_type), file.mimeType)
@@ -271,13 +277,13 @@ fun FileInfoSheet(
                 )
             }
 
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            HorizontalDivider(Modifier.padding(vertical = CraftSpacing.Sm))
 
             InfoRow(stringResource(Res.string.info_created), Formatters.dateTime(file.createdAt))
             InfoRow(stringResource(Res.string.info_modified), Formatters.dateTime(file.modifiedAt))
             InfoRow(stringResource(Res.string.info_added), Formatters.dateTime(file.addedAt))
 
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            HorizontalDivider(Modifier.padding(vertical = CraftSpacing.Sm))
 
             InfoRow(
                 stringResource(Res.string.info_backup),
@@ -314,22 +320,22 @@ fun FileInfoSheet(
 
             // Version History Section (when multiple versions exist)
             if (versions.size > 1) {
-                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                HorizontalDivider(Modifier.padding(vertical = CraftSpacing.Sm))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Filled.History,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(CraftSizes.IconSm)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(CraftSpacing.Xs))
                     Text(
                         text = if (isBn) "ভার্সন হিস্ট্রি (${versions.size} টি ভার্সন)" else "Version History (${versions.size} versions)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(CraftSpacing.Xs))
                 versions.sortedByDescending { it.versionNumber }.forEach { ver ->
                     InfoRow(
                         label = "v${ver.versionNumber}" + if (ver.id == file.id) {
@@ -342,7 +348,7 @@ fun FileInfoSheet(
 
             // Offline OCR Image Text Section
             if (file.category == FileCategory.IMAGE && file.hasLocalCopy) {
-                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                HorizontalDivider(Modifier.padding(vertical = CraftSpacing.Sm))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -353,9 +359,9 @@ fun FileInfoSheet(
                             imageVector = Icons.Filled.DocumentScanner,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(CraftSizes.IconSm)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(CraftSpacing.Xs))
                         Text(
                             text = if (isBn) "অফলাইন OCR টেক্সট" else "Offline OCR Text",
                             style = MaterialTheme.typography.titleSmall,
@@ -368,7 +374,7 @@ fun FileInfoSheet(
                             shapes = ButtonDefaults.shapes()
                         ) {
                             Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(CraftSpacing.Xs))
                             Text(if (isBn) "কপি" else "Copy")
                         }
                     } else {
@@ -394,16 +400,16 @@ fun FileInfoSheet(
                     }
                 }
                 if (!ocrText.isNullOrBlank()) {
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth()
+                    Spacer(Modifier.height(CraftSpacing.Xs))
+                    CraftCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CraftShapes.Card,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentPadding = PaddingValues(CraftSpacing.ItemGap)
                     ) {
                         Text(
                             text = ocrText.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
@@ -411,14 +417,14 @@ fun FileInfoSheet(
 
             // Password-Protected AES-256 ZIP Share
             if (file.hasLocalCopy && !file.localPath.isNullOrBlank()) {
-                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                HorizontalDivider(Modifier.padding(vertical = CraftSpacing.Sm))
                 FilledTonalButton(
                     onClick = { showZipDialog = true },
                     shapes = ButtonDefaults.shapes(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Filled.FolderZip, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Filled.FolderZip, contentDescription = null, modifier = Modifier.size(CraftSizes.IconSm))
+                    Spacer(Modifier.width(CraftSpacing.Xs))
                     Text(
                         if (isBn) {
                             "পাসওয়ার্ড লকড AES-256 .ZIP শেয়ার করুন"
@@ -428,7 +434,7 @@ fun FileInfoSheet(
                     )
                 }
                 zipStatusMessage?.let { msg ->
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(CraftSpacing.Xs))
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.bodySmall,
@@ -437,7 +443,7 @@ fun FileInfoSheet(
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(CraftSpacing.Xl))
         }
     }
 }
@@ -447,14 +453,14 @@ private fun InfoRow(label: String, value: String, monospace: Boolean = false) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = CraftSpacing.Xxs)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
-                .padding(end = 16.dp)
+                .padding(end = CraftSpacing.Md)
                 .weight(0.35f)
         )
         Text(

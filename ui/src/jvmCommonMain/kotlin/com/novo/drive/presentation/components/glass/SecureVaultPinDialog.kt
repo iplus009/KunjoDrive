@@ -1,6 +1,6 @@
 package com.novo.drive.presentation.components.glass
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,16 +11,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,25 +39,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.novo.drive.core.security.PinVerificationResult
 import com.novo.drive.core.security.VaultSecurityManager
+import com.novo.drive.presentation.common.isBengaliUi
+import com.novo.drive.presentation.components.craft.CraftPillButton
+import com.novo.drive.presentation.components.craft.CraftRadius
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.platform.LocalDeviceOwnerGate
+import com.novo.drive.presentation.theme.KunjoTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -76,9 +80,10 @@ fun SecureVaultPinDialog(
     initialMode: VaultDialogMode? = null,
     vaultSecurity: VaultSecurityManager = koinInject()
 ) {
+    val palette = KunjoTheme.palette
     val coroutineScope = rememberCoroutineScope()
     val deviceOwnerGate = LocalDeviceOwnerGate.current
-    val isBn = com.novo.drive.presentation.common.isBengaliUi()
+    val isBn = isBengaliUi()
 
     var mode by remember { mutableStateOf(VaultDialogMode.LOADING) }
     var lockoutSeconds by remember { mutableIntStateOf(0) }
@@ -103,10 +108,11 @@ fun SecureVaultPinDialog(
     }
 
     LaunchedEffect(mode, lockoutSeconds) {
-        if (mode == VaultDialogMode.LOCKED_OUT && lockoutSeconds > 0) {
-            delay(1000L)
-            lockoutSeconds -= 1
-            if (lockoutSeconds <= 0) {
+        if (mode == VaultDialogMode.LOCKED_OUT) {
+            if (lockoutSeconds > 0) {
+                delay(1000L)
+                lockoutSeconds -= 1
+            } else {
                 vaultSecurity.resetLockout()
                 mode = if (vaultSecurity.isPinConfigured()) {
                     VaultDialogMode.NORMAL_UNLOCK
@@ -119,205 +125,137 @@ fun SecureVaultPinDialog(
     }
 
     val headerTitle = when (mode) {
-        VaultDialogMode.LOADING -> "SECURITY VAULT"
-        VaultDialogMode.SETUP_ENTER_NEW -> "SET VAULT PIN"
-        VaultDialogMode.SETUP_CONFIRM -> "CONFIRM VAULT PIN"
-        VaultDialogMode.OPTIONAL_SECOND_PIN -> "2ND PIN (OPTIONAL)"
-        VaultDialogMode.OPTIONAL_SECOND_CONFIRM -> "CONFIRM 2ND PIN"
-        VaultDialogMode.NORMAL_UNLOCK -> "SECURITY VAULT"
-        VaultDialogMode.LOCKED_OUT -> "VAULT LOCKED"
-        VaultDialogMode.CHANGE_OLD_PIN -> "CURRENT PIN"
-        VaultDialogMode.CHANGE_NEW_PIN -> "NEW 4-DIGIT PIN"
-        VaultDialogMode.CHANGE_CONFIRM -> "CONFIRM NEW PIN"
+        VaultDialogMode.LOADING -> if (isBn) "সিকিউরিটি ভল্ট" else "Security Vault"
+        VaultDialogMode.SETUP_ENTER_NEW -> if (isBn) "ভল্ট পিন সেট করুন" else "Set Vault PIN"
+        VaultDialogMode.SETUP_CONFIRM -> if (isBn) "পিন নিশ্চিত করুন" else "Confirm Vault PIN"
+        VaultDialogMode.OPTIONAL_SECOND_PIN -> if (isBn) "২য় পিন (ঐচ্ছিক)" else "2nd PIN (Optional)"
+        VaultDialogMode.OPTIONAL_SECOND_CONFIRM -> if (isBn) "২য় পিন নিশ্চিত করুন" else "Confirm 2nd PIN"
+        VaultDialogMode.NORMAL_UNLOCK -> if (isBn) "সিকিউরিটি ভল্ট" else "Security Vault"
+        VaultDialogMode.LOCKED_OUT -> if (isBn) "ভল্ট লক করা আছে" else "Vault Locked"
+        VaultDialogMode.CHANGE_OLD_PIN -> if (isBn) "বর্তমান পিন" else "Current PIN"
+        VaultDialogMode.CHANGE_NEW_PIN -> if (isBn) "নতুন ৪-ডিজিট পিন" else "New 4-Digit PIN"
+        VaultDialogMode.CHANGE_CONFIRM -> if (isBn) "নতুন পিন নিশ্চিত করুন" else "Confirm New PIN"
     }
 
     val promptText = when (mode) {
-        VaultDialogMode.LOADING -> "INITIALISING VAULT..."
+        VaultDialogMode.LOADING -> if (isBn) "ভল্ট প্রস্তুত হচ্ছে..." else "Preparing vault..."
         VaultDialogMode.SETUP_ENTER_NEW -> if (isBn) "প্রথম ৪-ডিজিট পিন সেট করুন" else "Set your primary 4-digit PIN"
         VaultDialogMode.SETUP_CONFIRM -> if (isBn) "একই ৪-ডিজিট পিন পুনরায় দিন" else "Re-enter the same 4-digit PIN"
         VaultDialogMode.OPTIONAL_SECOND_PIN -> if (isBn) "২য় পিন দিতে চাইলে দিন, নতুবা নিচে 'স্কিপ' করুন" else "Set an optional 2nd PIN, or tap Skip below"
         VaultDialogMode.OPTIONAL_SECOND_CONFIRM -> if (isBn) "২য় পিনটি পুনরায় দিয়ে নিশ্চিত করুন" else "Confirm your 2nd PIN"
-        VaultDialogMode.NORMAL_UNLOCK -> "ENTER PIN TO UNLOCK"
-        VaultDialogMode.LOCKED_OUT -> if (isBn) "অতিরিক্ত ভুল পিন • ৩০ সেকেন্ড অপেক্ষা করুন" else "Too many wrong attempts • Wait 30 seconds"
+        VaultDialogMode.NORMAL_UNLOCK -> if (isBn) "আনলক করতে পিন দিন" else "Enter your PIN to unlock"
+        VaultDialogMode.LOCKED_OUT -> if (isBn) "অতিরিক্ত ভুল পিন, অনুগ্রহ করে অপেক্ষা করুন" else "Too many wrong attempts, please wait"
         VaultDialogMode.CHANGE_OLD_PIN -> if (isBn) "পিন পরিবর্তনের জন্য বর্তমান পিন দিন" else "Enter current PIN to change"
         VaultDialogMode.CHANGE_NEW_PIN -> if (isBn) "নতুন ৪-ডিজিট পিন দিন" else "Enter new 4-digit PIN"
         VaultDialogMode.CHANGE_CONFIRM -> if (isBn) "নতুন পিনটি পুনরায় দিন" else "Confirm new PIN"
     }
 
-    val panelShape = CutCornerShape(topEnd = 18.dp, bottomStart = 18.dp)
-    val keyShape = CutCornerShape(topEnd = 10.dp, bottomStart = 10.dp)
+    val panelShape = RoundedCornerShape(CraftRadius.Xxl)
+    val keyShape = RoundedCornerShape(CraftRadius.Md)
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Box(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
-                .clip(panelShape)
-                .background(Color(0xFF06080D))
-                .border(
-                    width = 1.dp,
-                    brush = Brush.linearGradient(
-                        listOf(
-                            Color(0xFF00E5FF).copy(alpha = 0.55f),
-                            Color(0xFF8B5CF6).copy(alpha = 0.30f),
-                            Color(0xFFF035C7).copy(alpha = 0.22f)
-                        )
-                    ),
-                    shape = panelShape
-                )
-                .padding(horizontal = 22.dp, vertical = 22.dp),
-            contentAlignment = Alignment.Center
+                .widthIn(max = 400.dp),
+            shape = panelShape,
+            color = palette.surfaceColor,
+            border = BorderStroke(CraftSizes.Hairline, palette.surfaceBorder),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp
         ) {
             Column(
+                modifier = Modifier.padding(CraftSpacing.Xl),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // HUSSUU Appbar Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = headerTitle,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.4.sp,
-                            color = Color.White
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "YOUR PRIVATE SPACE",
-                            fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 1.8.sp,
-                            color = Color(0xFF61738A)
+                            text = if (isBn) "আপনার ব্যক্তিগত ভল্ট" else "Private encrypted space",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Text(
-                        text = "✕",
-                        fontSize = 16.sp,
-                        color = Color(0xFF93A6BC),
-                        modifier = Modifier
-                            .clickable(role = Role.Button, onClick = onDismiss)
-                            .padding(8.dp)
-                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = if (isBn) "বন্ধ করুন" else "Close",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(CraftSpacing.Md))
 
-                // 06 — HUSSUU Faceted Shield with Glowing Lock
-                Canvas(modifier = Modifier.size(width = 116.dp, height = 130.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val outerShield = Path().apply {
-                        moveTo(w * 0.5f, h * 0.04f)
-                        lineTo(w * 0.93f, h * 0.18f)
-                        lineTo(w * 0.93f, h * 0.50f)
-                        cubicTo(w * 0.93f, h * 0.75f, w * 0.70f, h * 0.89f, w * 0.5f, h * 0.97f)
-                        cubicTo(w * 0.30f, h * 0.89f, w * 0.07f, h * 0.75f, w * 0.07f, h * 0.50f)
-                        lineTo(w * 0.07f, h * 0.18f)
-                        close()
+                Surface(
+                    shape = CraftShapes.Card,
+                    color = palette.cardBackground,
+                    border = BorderStroke(CraftSizes.Hairline, palette.cardBorder),
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = palette.accentPrimary,
+                            modifier = Modifier.size(26.dp)
+                        )
                     }
-                    val innerShield = Path().apply {
-                        moveTo(w * 0.5f, h * 0.12f)
-                        lineTo(w * 0.85f, h * 0.23f)
-                        lineTo(w * 0.85f, h * 0.49f)
-                        cubicTo(w * 0.85f, h * 0.69f, w * 0.66f, h * 0.81f, w * 0.5f, h * 0.89f)
-                        cubicTo(w * 0.34f, h * 0.81f, w * 0.15f, h * 0.69f, w * 0.15f, h * 0.49f)
-                        lineTo(w * 0.15f, h * 0.23f)
-                        close()
-                    }
-                    drawPath(
-                        path = outerShield,
-                        color = Color(0xFF00E5FF).copy(alpha = 0.06f)
-                    )
-                    drawPath(
-                        path = outerShield,
-                        brush = Brush.linearGradient(
-                            listOf(Color(0xFF00E5FF), Color(0xFF14F1D9), Color(0xFF8B5CF6))
-                        ),
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                    drawPath(
-                        path = innerShield,
-                        color = Color(0xFF00E5FF).copy(alpha = 0.35f),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
-
-                    // Lock Shackle
-                    drawArc(
-                        color = Color(0xFF14F1D9),
-                        startAngle = 180f,
-                        sweepAngle = 180f,
-                        useCenter = false,
-                        topLeft = Offset(w * 0.41f, h * 0.33f),
-                        size = Size(w * 0.18f, h * 0.18f),
-                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    // Lock Body
-                    drawRoundRect(
-                        color = Color(0xFF00E5FF),
-                        topLeft = Offset(w * 0.36f, h * 0.43f),
-                        size = Size(w * 0.28f, h * 0.20f),
-                        cornerRadius = CornerRadius(5.dp.toPx()),
-                        style = Stroke(width = 2.2.dp.toPx())
-                    )
-                    // Keyhole
-                    drawCircle(
-                        color = Color(0xFF00E5FF),
-                        radius = 3.2.dp.toPx(),
-                        center = Offset(w * 0.5f, h * 0.51f)
-                    )
-                    drawLine(
-                        color = Color(0xFF00E5FF),
-                        start = Offset(w * 0.5f, h * 0.53f),
-                        end = Offset(w * 0.5f, h * 0.58f),
-                        strokeWidth = 2.2.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(CraftSpacing.Md))
 
                 Text(
                     text = promptText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.8.sp,
+                    style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
-                    color = Color(0xFF93A6BC)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(CraftSpacing.Md))
 
-                // PIN Dots or Lockout Readout
                 if (mode == VaultDialogMode.LOCKED_OUT) {
                     Text(
-                        text = "LOCKED · ${lockoutSeconds}S REMAINING",
-                        color = Color(0xFFFF5C7A),
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold
+                        text = if (isBn) {
+                            "${lockoutSeconds} সেকেন্ড বাকি"
+                        } else {
+                            "Locked · ${lockoutSeconds}s remaining"
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.error
                     )
                 } else {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Md),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         repeat(4) { index ->
                             val isFilled = index < enteredPin.length
                             Box(
                                 modifier = Modifier
-                                    .size(13.dp)
+                                    .size(12.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isFilled) Color(0xFF00E5FF) else Color.Transparent
+                                        if (isFilled) palette.accentPrimary else androidx.compose.ui.graphics.Color.Transparent
                                     )
                                     .border(
-                                        width = 1.2.dp,
-                                        color = if (isFilled) Color(0xFF00E5FF) else Color(0xFF00E5FF).copy(alpha = 0.5f),
+                                        width = 1.5.dp,
+                                        color = if (isFilled) palette.accentPrimary else MaterialTheme.colorScheme.outline,
                                         shape = CircleShape
                                     )
                             )
@@ -326,30 +264,27 @@ fun SecureVaultPinDialog(
                 }
 
                 errorMessage?.let { error ->
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(CraftSpacing.Sm))
                     Text(
                         text = error,
-                        color = Color(0xFFFF5C7A),
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                        fontWeight = FontWeight.Medium
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        textAlign = TextAlign.Center
                     )
                 }
 
                 successMessage?.let { success ->
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(CraftSpacing.Sm))
                     Text(
                         text = success,
-                        color = Color(0xFF14F1D9),
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                        fontWeight = FontWeight.Medium
+                        color = palette.accentPrimary,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        textAlign = TextAlign.Center
                     )
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(CraftSpacing.Lg))
 
-                // HUSSUU 3x4 Keypad
                 val keypadRows = listOf(
                     listOf("1", "2", "3"),
                     listOf("4", "5", "6"),
@@ -358,12 +293,12 @@ fun SecureVaultPinDialog(
                 )
 
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(CraftSpacing.Xs),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     keypadRows.forEach { row ->
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Xs),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             row.forEach { key ->
@@ -372,7 +307,7 @@ fun SecureVaultPinDialog(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(54.dp)
+                                                .height(52.dp)
                                                 .clip(keyShape)
                                                 .clickable(
                                                     enabled = mode == VaultDialogMode.NORMAL_UNLOCK && !isVerifying,
@@ -395,17 +330,18 @@ fun SecureVaultPinDialog(
                                                 Icon(
                                                     imageVector = Icons.Filled.Fingerprint,
                                                     contentDescription = "Biometric",
-                                                    tint = Color(0xFF00E5FF),
+                                                    tint = palette.accentPrimary,
                                                     modifier = Modifier.size(22.dp)
                                                 )
                                             }
                                         }
                                     }
+
                                     "DEL" -> {
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(54.dp)
+                                                .height(52.dp)
                                                 .clip(keyShape)
                                                 .clickable(
                                                     enabled = mode != VaultDialogMode.LOCKED_OUT && enteredPin.isNotEmpty(),
@@ -421,23 +357,22 @@ fun SecureVaultPinDialog(
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.Backspace,
                                                 contentDescription = "Backspace",
-                                                tint = if (enteredPin.isNotEmpty()) Color(0xFF93A6BC) else Color(0xFF61738A).copy(alpha = 0.4f),
+                                                tint = if (enteredPin.isNotEmpty()) {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                                },
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
+
                                     else -> {
-                                        Box(
+                                        Surface(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(54.dp)
+                                                .heightIn(min = 52.dp)
                                                 .clip(keyShape)
-                                                .background(Color(0xFF10141F))
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = Color(0xFF8CAACA).copy(alpha = 0.14f),
-                                                    shape = keyShape
-                                                )
                                                 .clickable(
                                                     enabled = mode != VaultDialogMode.LOCKED_OUT && !isVerifying,
                                                     role = Role.Button
@@ -457,45 +392,73 @@ fun SecureVaultPinDialog(
                                                                             enteredPin = ""
                                                                             mode = VaultDialogMode.SETUP_CONFIRM
                                                                         }
+
                                                                         VaultDialogMode.SETUP_CONFIRM -> {
                                                                             if (newPin == tempPinBuffer) {
-                                                                                vaultSecurity.setupPin(newPin)
+                                                                                val ok = vaultSecurity.setupPin(newPin)
                                                                                 enteredPin = ""
                                                                                 tempPinBuffer = ""
-                                                                                // Stealthily ask for optional 2nd PIN right after 1st PIN setup
-                                                                                mode = VaultDialogMode.OPTIONAL_SECOND_PIN
+                                                                                if (ok) {
+                                                                                    mode = VaultDialogMode.OPTIONAL_SECOND_PIN
+                                                                                } else {
+                                                                                    errorMessage = if (isBn) {
+                                                                                        "১ম পিনটি ২য় পিনের চেয়ে আলাদা হতে হবে!"
+                                                                                    } else {
+                                                                                        "Primary PIN must differ from 2nd PIN!"
+                                                                                    }
+                                                                                    mode = VaultDialogMode.SETUP_ENTER_NEW
+                                                                                }
                                                                             } else {
-                                                                                errorMessage = if (isBn) "পিন দুটি মেলেনি! আবার চেষ্টা করুন।" else "PINs do not match! Try again."
+                                                                                errorMessage = if (isBn) {
+                                                                                    "পিন দুটি মেলেনি! আবার চেষ্টা করুন।"
+                                                                                } else {
+                                                                                    "PINs do not match! Try again."
+                                                                                }
                                                                                 enteredPin = ""
                                                                                 tempPinBuffer = ""
                                                                                 mode = VaultDialogMode.SETUP_ENTER_NEW
                                                                             }
                                                                         }
+
                                                                         VaultDialogMode.OPTIONAL_SECOND_PIN -> {
                                                                             tempPinBuffer = newPin
                                                                             enteredPin = ""
                                                                             mode = VaultDialogMode.OPTIONAL_SECOND_CONFIRM
                                                                         }
+
                                                                         VaultDialogMode.OPTIONAL_SECOND_CONFIRM -> {
                                                                             if (newPin == tempPinBuffer) {
                                                                                 val ok = vaultSecurity.setupDecoyPin(newPin)
                                                                                 if (ok) {
-                                                                                    successMessage = if (isBn) "পিন সেটআপ সম্পন্ন হয়েছে!" else "PIN setup complete!"
+                                                                                    successMessage = if (isBn) {
+                                                                                        "পিন সেটআপ সম্পন্ন হয়েছে!"
+                                                                                    } else {
+                                                                                        "PIN setup complete!"
+                                                                                    }
                                                                                     delay(450L)
                                                                                     onUnlocked()
                                                                                 } else {
-                                                                                    errorMessage = if (isBn) "২য় পিনটি ১ম পিনের চেয়ে আলাদা হতে হবে!" else "2nd PIN must differ from primary PIN!"
+                                                                                    errorMessage = if (isBn) {
+                                                                                        "২য় পিনটি ১ম পিনের চেয়ে আলাদা হতে হবে!"
+                                                                                    } else {
+                                                                                        "2nd PIN must differ from primary PIN!"
+                                                                                    }
                                                                                     enteredPin = ""
                                                                                     tempPinBuffer = ""
                                                                                     mode = VaultDialogMode.OPTIONAL_SECOND_PIN
                                                                                 }
                                                                             } else {
-                                                                                errorMessage = if (isBn) "পিন দুটি মেলেনি!" else "PINs do not match!"
+                                                                                errorMessage = if (isBn) {
+                                                                                    "পিন দুটি মেলেনি!"
+                                                                                } else {
+                                                                                    "PINs do not match!"
+                                                                                }
                                                                                 enteredPin = ""
                                                                                 tempPinBuffer = ""
                                                                                 mode = VaultDialogMode.OPTIONAL_SECOND_PIN
                                                                             }
                                                                         }
+
                                                                         VaultDialogMode.NORMAL_UNLOCK -> {
                                                                             when (val res = vaultSecurity.verifyPin(newPin)) {
                                                                                 is PinVerificationResult.Success -> onUnlocked()
@@ -516,6 +479,7 @@ fun SecureVaultPinDialog(
                                                                                         }
                                                                                     }
                                                                                 }
+
                                                                                 is PinVerificationResult.LockedOut -> {
                                                                                     enteredPin = ""
                                                                                     mode = VaultDialogMode.LOCKED_OUT
@@ -523,36 +487,64 @@ fun SecureVaultPinDialog(
                                                                                 }
                                                                             }
                                                                         }
+
                                                                         VaultDialogMode.CHANGE_OLD_PIN -> {
-                                                                            when (vaultSecurity.verifyPin(newPin)) {
+                                                                            when (val res = vaultSecurity.verifyPin(newPin)) {
                                                                                 is PinVerificationResult.Success -> {
                                                                                     enteredPin = ""
                                                                                     mode = VaultDialogMode.CHANGE_NEW_PIN
                                                                                 }
+
+                                                                                is PinVerificationResult.LockedOut -> {
+                                                                                    enteredPin = ""
+                                                                                    mode = VaultDialogMode.LOCKED_OUT
+                                                                                    lockoutSeconds = res.remainingSeconds
+                                                                                }
+
                                                                                 else -> {
                                                                                     enteredPin = ""
-                                                                                    errorMessage = if (isBn) "বর্তমান পিনটি সঠিক নয়!" else "Current PIN is incorrect!"
+                                                                                    errorMessage = if (isBn) {
+                                                                                        "বর্তমান পিনটি সঠিক নয়!"
+                                                                                    } else {
+                                                                                        "Current PIN is incorrect!"
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }
+
                                                                         VaultDialogMode.CHANGE_NEW_PIN -> {
                                                                             tempPinBuffer = newPin
                                                                             enteredPin = ""
                                                                             mode = VaultDialogMode.CHANGE_CONFIRM
                                                                         }
+
                                                                         VaultDialogMode.CHANGE_CONFIRM -> {
                                                                             if (newPin == tempPinBuffer) {
-                                                                                vaultSecurity.setupPin(newPin)
+                                                                                val ok = vaultSecurity.setupPin(newPin)
                                                                                 enteredPin = ""
                                                                                 tempPinBuffer = ""
-                                                                                mode = VaultDialogMode.OPTIONAL_SECOND_PIN
+                                                                                if (ok) {
+                                                                                    mode = VaultDialogMode.OPTIONAL_SECOND_PIN
+                                                                                } else {
+                                                                                    errorMessage = if (isBn) {
+                                                                                        "নতুন পিনটি ২য় পিনের চেয়ে আলাদা হতে হবে!"
+                                                                                    } else {
+                                                                                        "New PIN must differ from 2nd PIN!"
+                                                                                    }
+                                                                                    mode = VaultDialogMode.CHANGE_NEW_PIN
+                                                                                }
                                                                             } else {
-                                                                                errorMessage = if (isBn) "নতুন পিন দুটি মেলেনি!" else "New PINs do not match!"
+                                                                                errorMessage = if (isBn) {
+                                                                                    "নতুন পিন দুটি মেলেনি!"
+                                                                                } else {
+                                                                                    "New PINs do not match!"
+                                                                                }
                                                                                 enteredPin = ""
                                                                                 tempPinBuffer = ""
                                                                                 mode = VaultDialogMode.CHANGE_NEW_PIN
                                                                             }
                                                                         }
+
                                                                         else -> Unit
                                                                     }
                                                                 } finally {
@@ -562,14 +554,24 @@ fun SecureVaultPinDialog(
                                                         }
                                                     }
                                                 },
-                                            contentAlignment = Alignment.Center
+                                            shape = keyShape,
+                                            color = palette.cardBackground,
+                                            border = BorderStroke(CraftSizes.Hairline, palette.cardBorder),
+                                            tonalElevation = 0.dp,
+                                            shadowElevation = 0.dp
                                         ) {
-                                            Text(
-                                                text = key,
-                                                fontSize = 20.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFE9F6FF)
-                                            )
+                                            Box(
+                                                modifier = Modifier.height(52.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = key,
+                                                    style = MaterialTheme.typography.titleLarge.copy(
+                                                        fontWeight = FontWeight.Medium
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -578,84 +580,62 @@ fun SecureVaultPinDialog(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(CraftSpacing.Md))
 
-                // Bottom action: Skip (when in optional 2nd PIN step) or Change PIN (when unlocking)
                 if (mode == VaultDialogMode.OPTIONAL_SECOND_PIN || mode == VaultDialogMode.OPTIONAL_SECOND_CONFIRM) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(keyShape)
-                            .background(Color(0xFF00E5FF).copy(alpha = 0.12f))
-                            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.45f), keyShape)
-                            .clickable(role = Role.Button) {
-                                onUnlocked()
-                            }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (isBn) "স্কিপ করুন (SKIP — ২য় পিন লাগবে না) →" else "SKIP (No 2nd PIN) →",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF00E5FF)
-                        )
-                    }
+                    CraftPillButton(
+                        label = if (isBn) "স্কিপ করুন (২য় পিন লাগবে না)" else "Skip (No 2nd PIN)",
+                        onClick = onUnlocked,
+                        selected = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 } else if (mode == VaultDialogMode.NORMAL_UNLOCK) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (isBn) "পিন ভুলে গেছেন?" else "Forgot PIN?",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF93A6BC),
-                            modifier = Modifier
-                                .clickable(role = Role.Button) {
-                                    deviceOwnerGate.require(
-                                        title = "Security Vault",
-                                        subtitle = if (isBn) "বায়োমেট্রিক বা স্ক্রিন লক দিয়ে ভল্ট রিসেট করুন" else "Verify biometrics or screen lock to reset vault",
-                                        onDenied = { errorMessage = it }
-                                    ) {
-                                        coroutineScope.launch {
-                                            vaultSecurity.resetLockout()
-                                            enteredPin = ""
-                                            tempPinBuffer = ""
-                                            mode = VaultDialogMode.SETUP_ENTER_NEW
-                                        }
+                        TextButton(
+                            onClick = {
+                                deviceOwnerGate.require(
+                                    title = "Security Vault",
+                                    subtitle = if (isBn) {
+                                        "বায়োমেট্রিক বা স্ক্রিন লক দিয়ে ভল্ট রিসেট করুন"
+                                    } else {
+                                        "Verify biometrics or screen lock to reset vault"
+                                    },
+                                    onDenied = { errorMessage = it }
+                                ) {
+                                    coroutineScope.launch {
+                                        vaultSecurity.resetLockout()
+                                        enteredPin = ""
+                                        tempPinBuffer = ""
+                                        mode = VaultDialogMode.SETUP_ENTER_NEW
                                     }
                                 }
-                                .padding(4.dp)
-                        )
-                        Text(
-                            text = "CHANGE PIN",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 1.6.sp,
-                            color = Color(0xFF00E5FF),
-                            modifier = Modifier
-                                .clickable(role = Role.Button) {
-                                    enteredPin = ""
-                                    errorMessage = null
-                                    mode = VaultDialogMode.CHANGE_OLD_PIN
-                                }
-                                .padding(4.dp)
-                        )
+                            }
+                        ) {
+                            Text(
+                                text = if (isBn) "পিন ভুলে গেছেন?" else "Forgot PIN?",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                enteredPin = ""
+                                errorMessage = null
+                                mode = VaultDialogMode.CHANGE_OLD_PIN
+                            }
+                        ) {
+                            Text(
+                                text = if (isBn) "পিন পরিবর্তন" else "Change PIN",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.accentPrimary
+                            )
+                        }
                     }
                 }
-
-                Spacer(Modifier.height(12.dp))
-
-                Text(
-                    text = "AES-256 ENCRYPTED VAULT · LOCAL + TELEGRAM KEY",
-                    fontSize = 8.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = 1.5.sp,
-                    textAlign = TextAlign.Center,
-                    color = Color(0xFF61738A)
-                )
             }
         }
     }

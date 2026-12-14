@@ -1,17 +1,15 @@
 -- =============================================================================
--- Kunjo Drive / DewanGram — Supabase PostgreSQL Security & RLS Policies
+-- Kunjo Drive — Supabase PostgreSQL Security & RLS Policies
 -- Apply this script manually in your Supabase Dashboard -> SQL Editor.
--- Note: The mobile/desktop app uses the Supabase anon key, so direct PATCH
--- access to kunjo_users must be tightened via RLS + SECURITY DEFINER RPCs
--- before production launch, or mediated via an authenticated edge function.
+-- Note: Direct anon-key SELECT on kunjo_users still exposes table columns to any
+-- client with the anon key. Before production launch, move lookup/signup/reset
+-- flows behind an authenticated Supabase Edge Function or Supabase Auth JWT so
+-- anon clients cannot query kunjo_users directly.
 -- =============================================================================
 
--- 1. Ensure expected indexes exist for fast username & DewanGram lookup
+-- 1. Ensure expected indexes exist for fast username & Telegram lookup
 CREATE INDEX IF NOT EXISTS idx_kunjo_users_username
     ON public.kunjo_users (lower(username));
-
-CREATE INDEX IF NOT EXISTS idx_kunjo_users_dewangram_username
-    ON public.kunjo_users (lower(dewangram_username));
 
 CREATE INDEX IF NOT EXISTS idx_kunjo_users_telegram_user_id
     ON public.kunjo_users (telegram_user_id);
@@ -45,20 +43,15 @@ CREATE POLICY "kunjo_family_members_select_scoped"
     TO anon, authenticated
     USING (true);
 
--- Read access restricted to authenticated/service context or explicit discovery
--- (If using Supabase Auth/JWT in future, scope to auth.uid(); until then,
--- restrict sensitive columns via a public view instead of exposing auth_hash.)
-CREATE OR REPLACE VIEW public.kunjo_dewangram_directory AS
-SELECT id, dewangram_username, telegram_user_id, last_seen_at
-FROM public.kunjo_users
-WHERE dewangram_username IS NOT NULL
-  AND telegram_user_id IS NOT NULL;
+-- Note: Restrict sensitive columns via Edge Function / Supabase Auth JWT in production.
 
--- Safe RPC for verifying auth hash on username change before patching username
+-- Safe RPC for verifying auth hash or linked Telegram ID on username change
+DROP FUNCTION IF EXISTS public.update_kunjo_username(TEXT, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION public.update_kunjo_username(
     p_old_username TEXT,
     p_new_username TEXT,
-    p_auth_hash TEXT DEFAULT NULL
+    p_auth_hash TEXT DEFAULT NULL,
+    p_telegram_user_id BIGINT DEFAULT NULL
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
@@ -67,8 +60,10 @@ SET search_path = public
 AS $$
 DECLARE
     v_existing_hash TEXT;
+    v_existing_tg_id BIGINT;
 BEGIN
-    SELECT auth_hash INTO v_existing_hash
+    SELECT auth_hash, telegram_user_id
+    INTO v_existing_hash, v_existing_tg_id
     FROM public.kunjo_users
     WHERE lower(username) = lower(trim(p_old_username))
     LIMIT 1;
@@ -77,8 +72,15 @@ BEGIN
         RETURN FALSE;
     END IF;
 
-    -- Require matching auth_hash when account has a password configured
-    IF coalesce(v_existing_hash, '') <> '' AND coalesce(p_auth_hash, '') <> v_existing_hash THEN
+    IF coalesce(v_existing_hash, '') <> '' THEN
+        IF coalesce(p_auth_hash, '') <> v_existing_hash THEN
+            RETURN FALSE;
+        END IF;
+    ELSIF coalesce(v_existing_tg_id, 0) > 0 THEN
+        IF coalesce(p_telegram_user_id, 0) <> v_existing_tg_id THEN
+            RETURN FALSE;
+        END IF;
+    ELSE
         RETURN FALSE;
     END IF;
 
@@ -124,5 +126,5 @@ $$;
 -- Policy baseline: block direct DELETE for anon role on both tables
 REVOKE DELETE ON public.kunjo_users FROM anon, authenticated;
 REVOKE DELETE ON public.kunjo_family_members FROM anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.update_kunjo_username(TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_kunjo_username(TEXT, TEXT, TEXT, BIGINT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reset_kunjo_password(TEXT, BIGINT, TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;

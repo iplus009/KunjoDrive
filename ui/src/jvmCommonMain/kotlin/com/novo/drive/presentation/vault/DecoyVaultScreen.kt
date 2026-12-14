@@ -1,11 +1,7 @@
 package com.novo.drive.presentation.vault
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,13 +11,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -36,6 +31,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -54,8 +51,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.novo.drive.domain.model.AppTheme
 import com.novo.drive.domain.model.DriveFile
 import com.novo.drive.domain.model.DriveFolder
 import com.novo.drive.domain.model.FileSortField
@@ -65,23 +60,27 @@ import com.novo.drive.domain.repository.SettingsRepository
 import com.novo.drive.domain.repository.TrashRepository
 import com.novo.drive.presentation.common.AppBackHandler
 import com.novo.drive.presentation.common.Formatters
+import com.novo.drive.presentation.common.isBengaliUi
 import com.novo.drive.presentation.components.ConfirmDialog
-import com.novo.drive.presentation.components.EmptyState
 import com.novo.drive.presentation.components.FileThumbnail
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import com.novo.drive.presentation.components.craft.CraftBadge
+import com.novo.drive.presentation.components.craft.CraftCard
+import com.novo.drive.presentation.components.craft.CraftEmptyState
+import com.novo.drive.presentation.components.craft.CraftRadius
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.preview.PreviewSequence
-import com.novo.drive.presentation.theme.LocalIplusPalette
+import com.novo.drive.presentation.theme.KunjoTheme
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_back
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
-/**
- * Vault 2 Screen — Displays files transferred to the second tier vault.
- * Seamless, indistinguishable liquid-glass secure vault.
- */
+/** Vault 2 screen displaying second-tier vault folders and files in calm Craft cards. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DecoyVaultScreen(
@@ -92,11 +91,9 @@ fun DecoyVaultScreen(
     fileRepository: FileRepository = koinInject(),
     trashRepository: TrashRepository = koinInject()
 ) {
-    val palette = LocalIplusPalette.current
-    val isLight = palette.theme == AppTheme.LIGHT
-    val primaryText = if (isLight) Color(0xFF0F172A) else Color.White
-    val secondaryText = primaryText.copy(alpha = 0.65f)
+    val palette = KunjoTheme.palette
     val coroutineScope = rememberCoroutineScope()
+    val isBn = isBengaliUi()
 
     val prefs by settingsRepository.preferences.collectAsState(initial = null)
     val secondVaultFileIds = prefs?.secondVaultFileIds ?: emptySet()
@@ -104,7 +101,7 @@ fun DecoyVaultScreen(
 
     val files by remember(secondVaultFileIds) {
         if (secondVaultFileIds.isEmpty()) {
-            kotlinx.coroutines.flow.flowOf(emptyList())
+            flowOf(emptyList())
         } else {
             fileRepository.observeFilesByIds(secondVaultFileIds.toList())
         }
@@ -121,7 +118,7 @@ fun DecoyVaultScreen(
     val selectionMode = selectedFileIds.isNotEmpty() || selectedFolderIds.isNotEmpty()
     val totalSelected = selectedFileIds.size + selectedFolderIds.size
     var confirmTrashDialog by remember { mutableStateOf(false) }
-    val isBn = com.novo.drive.presentation.common.isBengaliUi()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     AppBackHandler(enabled = selectionMode) {
         selectedFileIds = emptySet()
@@ -145,6 +142,14 @@ fun DecoyVaultScreen(
                 selectedFileIds = emptySet()
                 selectedFolderIds = emptySet()
                 coroutineScope.launch {
+                    val currentPrefs = settingsRepository.preferences.first()
+                    if (currentPrefs.kunjoAccountType == "SUB") {
+                        snackbarHostState.showSnackbar(
+                            if (isBn) "সাব-অ্যাকাউন্টে ফাইল ডিলিট বা ট্র্যাশে পাঠানোর অনুমতি নেই"
+                            else "Deleting files or moving to trash is not permitted on a sub-account."
+                        )
+                        return@launch
+                    }
                     if (fIds.isNotEmpty()) trashRepository.moveFilesToTrash(fIds)
                     dIds.forEach { trashRepository.moveFolderToTrash(it) }
                     settingsRepository.update { current ->
@@ -170,6 +175,7 @@ fun DecoyVaultScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -177,11 +183,10 @@ fun DecoyVaultScreen(
                         text = if (selectionMode) {
                             if (isBn) "$totalSelected টি নির্বাচিত" else "$totalSelected selected"
                         } else {
-                            if (isBn) "সিকিউর ভল্ট (Secure Vault)" else "Secure Vault"
+                            if (isBn) "সিকিউর ভল্ট" else "Secure Vault"
                         },
-                        fontWeight = FontWeight.Bold,
-                        color = primaryText,
-                        fontSize = 18.sp
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                 },
                 navigationIcon = {
@@ -196,7 +201,7 @@ fun DecoyVaultScreen(
                         Icon(
                             imageVector = if (selectionMode) Icons.Filled.Close else Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_back),
-                            tint = primaryText
+                            tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
                 },
@@ -214,11 +219,10 @@ fun DecoyVaultScreen(
                             Icon(
                                 imageVector = Icons.Filled.SelectAll,
                                 contentDescription = "Select All",
-                                tint = primaryText
+                                tint = MaterialTheme.colorScheme.onBackground
                             )
                         }
 
-                        // Restore to 1st Vault
                         IconButton(onClick = {
                             val fIds = selectedFileIds
                             val dIds = selectedFolderIds
@@ -240,7 +244,6 @@ fun DecoyVaultScreen(
                             )
                         }
 
-                        // Unhide to Main Drive
                         IconButton(onClick = {
                             val fIds = selectedFileIds.toList()
                             val dIds = selectedFolderIds.toList()
@@ -264,7 +267,6 @@ fun DecoyVaultScreen(
                             )
                         }
 
-                        // Delete
                         IconButton(onClick = { confirmTrashDialog = true }) {
                             Icon(
                                 imageVector = Icons.Filled.Delete,
@@ -279,65 +281,63 @@ fun DecoyVaultScreen(
         }
     ) { padding ->
         if (files.isEmpty() && folders.isEmpty()) {
-            EmptyState(
+            CraftEmptyState(
                 icon = Icons.Filled.Lock,
                 title = if (isBn) "কোনো গোপন ফাইল নেই" else "No hidden files",
-                description = if (isBn) {
-                    "১ম ভল্ট থেকে ফাইল সিলেক্ট করে '২য় ভল্টে স্থানান্তর করুন' বাটনে চাপলে তা এখানে সম্পূর্ণ সুরক্ষিত থাকবে।"
+                subtitle = if (isBn) {
+                    "১ম ভল্ট থেকে ফাইল সিলেক্ট করে ২য় ভল্টে স্থানান্তর করলে তা এখানে সুরক্ষিত থাকবে।"
                 } else {
-                    "Select files in your primary vault and choose 'Move to 2nd Vault' to keep them hidden here."
+                    "Select files in your primary vault and move them to the 2nd vault to keep them here."
                 },
-                modifier = Modifier.padding(padding)
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
             )
         } else {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(CraftSpacing.Md),
+                verticalArrangement = Arrangement.spacedBy(CraftSpacing.Sm)
             ) {
-                // Folder items
                 items(folders, key = { "folder-${it.id}" }) { folder ->
                     val isSelected = folder.id in selectedFolderIds
                     VaultFolderRow(
                         folder = folder,
                         isSelected = isSelected,
-                        selectionMode = selectionMode,
-                        primaryText = primaryText,
-                        secondaryText = secondaryText,
                         onClick = {
                             if (selectionMode) {
-                                selectedFolderIds = if (isSelected) selectedFolderIds - folder.id else selectedFolderIds + folder.id
+                                selectedFolderIds = if (isSelected) {
+                                    selectedFolderIds - folder.id
+                                } else {
+                                    selectedFolderIds + folder.id
+                                }
                             } else {
                                 onOpenFolder(folder.id)
                             }
                         },
-                        onLongClick = {
-                            selectedFolderIds = selectedFolderIds + folder.id
-                        }
+                        onLongClick = { selectedFolderIds = selectedFolderIds + folder.id }
                     )
                 }
 
-                // File items
                 items(files, key = { "file-${it.id}" }) { file ->
                     val isSelected = file.id in selectedFileIds
                     VaultFileRow(
                         file = file,
                         isSelected = isSelected,
-                        selectionMode = selectionMode,
-                        primaryText = primaryText,
-                        secondaryText = secondaryText,
                         onClick = {
                             if (selectionMode) {
-                                selectedFileIds = if (isSelected) selectedFileIds - file.id else selectedFileIds + file.id
+                                selectedFileIds = if (isSelected) {
+                                    selectedFileIds - file.id
+                                } else {
+                                    selectedFileIds + file.id
+                                }
                             } else {
                                 onOpenFile(file.id, previewSeq)
                             }
                         },
-                        onLongClick = {
-                            selectedFileIds = selectedFileIds + file.id
-                        }
+                        onLongClick = { selectedFileIds = selectedFileIds + file.id }
                     )
                 }
             }
@@ -350,27 +350,22 @@ fun DecoyVaultScreen(
 private fun VaultFolderRow(
     folder: DriveFolder,
     isSelected: Boolean,
-    selectionMode: Boolean,
-    primaryText: Color,
-    secondaryText: Color,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val palette = LocalIplusPalette.current
-    val shape = CutCornerShape(topEnd = 12.dp, bottomStart = 12.dp)
-
-    Box(
+    val palette = KunjoTheme.palette
+    CraftCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .liquidGlassBackground(
-                shape = shape,
-                tintAlpha = if (isSelected) 0.85f else 0.65f,
-                borderAlpha = if (isSelected) 0.80f else 0.35f,
-                borderWidth = if (isSelected) 1.5.dp else 1.dp
-            )
-            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
-            .padding(14.dp)
+            .clip(CraftShapes.Card)
+            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick),
+        containerColor = if (isSelected) {
+            palette.accentPrimary.copy(alpha = 0.10f)
+        } else {
+            palette.cardBackground
+        },
+        borderColor = if (isSelected) palette.accentPrimary else palette.cardBorder,
+        contentPadding = PaddingValues(CraftSpacing.Md)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -379,8 +374,8 @@ private fun VaultFolderRow(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CutCornerShape(topEnd = 8.dp, bottomStart = 8.dp))
-                    .background(palette.accentPrimary.copy(alpha = 0.20f)),
+                    .clip(RoundedCornerShape(CraftRadius.Md))
+                    .background(palette.accentPrimary.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -390,24 +385,23 @@ private fun VaultFolderRow(
                     modifier = Modifier.size(22.dp)
                 )
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(CraftSpacing.Sm))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = folder.name,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = primaryText,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (com.novo.drive.presentation.common.isBengaliUi()) {
-                        "${folder.fileCount} টি ফাইল • ${Formatters.bytes(folder.totalBytes)}"
+                    text = if (isBengaliUi()) {
+                        "${folder.fileCount} টি ফাইল · ${Formatters.bytes(folder.totalBytes)}"
                     } else {
-                        "${folder.fileCount} file(s) • ${Formatters.bytes(folder.totalBytes)}"
+                        "${folder.fileCount} file(s) · ${Formatters.bytes(folder.totalBytes)}"
                     },
-                    fontSize = 11.sp,
-                    color = secondaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }
@@ -420,27 +414,22 @@ private fun VaultFolderRow(
 private fun VaultFileRow(
     file: DriveFile,
     isSelected: Boolean,
-    selectionMode: Boolean,
-    primaryText: Color,
-    secondaryText: Color,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val palette = LocalIplusPalette.current
-    val shape = CutCornerShape(topEnd = 12.dp, bottomStart = 12.dp)
-
-    Box(
+    val palette = KunjoTheme.palette
+    CraftCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .liquidGlassBackground(
-                shape = shape,
-                tintAlpha = if (isSelected) 0.85f else 0.65f,
-                borderAlpha = if (isSelected) 0.80f else 0.35f,
-                borderWidth = if (isSelected) 1.5.dp else 1.dp
-            )
-            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
-            .padding(14.dp)
+            .clip(CraftShapes.Card)
+            .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick),
+        containerColor = if (isSelected) {
+            palette.accentPrimary.copy(alpha = 0.10f)
+        } else {
+            palette.cardBackground
+        },
+        borderColor = if (isSelected) palette.accentPrimary else palette.cardBorder,
+        contentPadding = PaddingValues(CraftSpacing.Md)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -450,38 +439,29 @@ private fun VaultFileRow(
                 file = file,
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CutCornerShape(8.dp))
+                    .clip(RoundedCornerShape(CraftRadius.Sm))
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(CraftSpacing.Sm))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = file.name,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = primaryText,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = file.extension.uppercase().ifBlank { "FILE" },
-                    fontSize = 11.sp,
-                    color = secondaryText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }
-            Box(
-                modifier = Modifier
-                    .clip(CutCornerShape(4.dp))
-                    .background(palette.accentPrimary.copy(alpha = 0.15f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = Formatters.bytes(file.sizeBytes),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.accentPrimary
-                )
-            }
+            Spacer(Modifier.width(CraftSpacing.Xs))
+            CraftBadge(
+                text = Formatters.bytes(file.sizeBytes),
+                accent = palette.accentPrimary
+            )
         }
     }
 }

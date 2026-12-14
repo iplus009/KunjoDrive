@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Search
@@ -115,9 +116,11 @@ import com.novo.drive.domain.model.DriveFolder
 import com.novo.drive.domain.model.FileSortField
 import com.novo.drive.domain.model.SortDirection
 import com.novo.drive.domain.model.ViewMode
+import com.novo.drive.domain.repository.FileRepository
 import com.novo.drive.presentation.common.AppBackHandler
 import com.novo.drive.presentation.common.CollectSnackbarMessages
 import com.novo.drive.presentation.common.add
+import com.novo.drive.presentation.common.isBengaliUi
 import com.novo.drive.presentation.common.isInitialLoad
 import com.novo.drive.presentation.common.rememberPosition
 import com.novo.drive.presentation.common.resolve
@@ -125,7 +128,11 @@ import com.novo.drive.presentation.components.ActionMenu
 import com.novo.drive.presentation.components.BlockingProgressDialog
 import com.novo.drive.presentation.components.BottomBarSnackbarHost
 import com.novo.drive.presentation.components.CollectionShortcuts
+import com.novo.drive.presentation.components.CollectShareHost
 import com.novo.drive.presentation.components.ConfirmDialog
+import com.novo.drive.presentation.components.craft.CraftRadius
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.components.EmptyState
 import com.novo.drive.presentation.components.FileGridItem
 import com.novo.drive.presentation.components.SortMenu
@@ -141,6 +148,7 @@ import com.novo.drive.presentation.components.MenuAction
 import com.novo.drive.presentation.components.RefreshAction
 import com.novo.drive.presentation.components.RefreshableContent
 import com.novo.drive.presentation.components.RenameDialog
+import com.novo.drive.presentation.components.ShareLinkDialog
 import com.novo.drive.presentation.components.keyboardCollection
 import com.novo.drive.presentation.components.keyboardCollectionItem
 import com.novo.drive.presentation.components.liftedTopAppBarColors
@@ -153,7 +161,6 @@ import com.novo.drive.presentation.navigation.LocalBottomBarInset
 import com.novo.drive.presentation.platform.FileDropArea
 import com.novo.drive.presentation.platform.LocalDeleteConsentLauncher
 import com.novo.drive.presentation.platform.LocalFileRevealer
-import com.novo.drive.presentation.platform.LocalFileSharer
 import com.novo.drive.presentation.platform.LocalFolderPicker
 import com.novo.drive.presentation.platform.LocalMultiFilePicker
 import com.novo.drive.presentation.platform.PickResult
@@ -223,6 +230,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(
@@ -240,7 +248,6 @@ fun IplusFilesScreen(
     onNewNote: (String?) -> Unit,
     onEditNote: (String, String) -> Unit,
     onBack: (() -> Unit)?,
-    onShareToDewanGram: ((List<String>) -> Unit)? = null,
     viewModel: IplusFilesViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -260,6 +267,10 @@ fun IplusFilesScreen(
     var showSelectionOverflow by remember { mutableStateOf(false) }
     var confirmTrash by remember { mutableStateOf(false) }
     var showSecureZipSheet by remember { mutableStateOf(false) }
+    var shareLinkTarget by remember { mutableStateOf<DriveFile?>(null) }
+    val fileRepository: FileRepository = koinInject()
+    val shareLinkScope = rememberCoroutineScope()
+    val isBn = isBengaliUi()
     val activeQuickFilter by viewModel.selectedQuickFilter.collectAsStateWithLifecycle()
     val uploadPicker = LocalMultiFilePicker.current
     val onPickUploads = {
@@ -501,6 +512,29 @@ fun IplusFilesScreen(
                                                 ) { viewModel.shareSelected() }
                                             )
                                         }
+                                        if (state.selectionCount == 1 && state.folderSelection.isEmpty()) {
+                                            add(
+                                                MenuAction(
+                                                    label = if (isBn) "শেয়ার লিংক" else "Share link",
+                                                    icon = Icons.Filled.Link
+                                                ) {
+                                                    val targetId = state.selection.singleOrNull()
+                                                    if (targetId != null) {
+                                                        val cached = (0 until files.itemCount)
+                                                            .asSequence()
+                                                            .mapNotNull { files.peek(it) }
+                                                            .firstOrNull { it.id == targetId }
+                                                        if (cached != null) {
+                                                            shareLinkTarget = cached
+                                                        } else {
+                                                            shareLinkScope.launch {
+                                                                shareLinkTarget = fileRepository.getFile(targetId)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
                                         if (state.selectionCount == 1) {
                                             add(
                                                 MenuAction(
@@ -541,7 +575,7 @@ fun IplusFilesScreen(
                                                 ) { viewModel.editSelectedNote() }
                                             )
                                         }
-                                        if (state.selectionCount + state.folderSelection.size == 1) {
+                                        if (state.selectionCount == 1) {
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.info_details),
@@ -574,8 +608,8 @@ fun IplusFilesScreen(
                                     GlassActionIconButton(
                                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                                         onClick = it,
-                                        size = 38.dp,
-                                        modifier = Modifier.padding(start = 6.dp),
+                                        size = CraftSizes.MinTouchTarget,
+                                        modifier = Modifier.padding(start = CraftSpacing.Xs),
                                         contentDescription = stringResource(Res.string.common_back)
                                     )
                                 }
@@ -588,22 +622,22 @@ fun IplusFilesScreen(
                                 GlassActionIconButton(
                                     icon = Icons.Filled.Search,
                                     onClick = onOpenSearch,
-                                    size = 38.dp,
-                                    modifier = Modifier.padding(horizontal = 3.dp),
+                                    size = CraftSizes.MinTouchTarget,
+                                    modifier = Modifier.padding(horizontal = CraftSpacing.Xxs),
                                     contentDescription = stringResource(Res.string.files_search)
                                 )
                                 GlassActionIconButton(
                                     icon = Icons.Filled.CreateNewFolder,
                                     onClick = { showCreateFolder = true },
-                                    size = 38.dp,
-                                    modifier = Modifier.padding(horizontal = 3.dp),
+                                    size = CraftSizes.MinTouchTarget,
+                                    modifier = Modifier.padding(horizontal = CraftSpacing.Xxs),
                                     contentDescription = stringResource(Res.string.files_new_folder)
                                 )
                                 GlassActionIconButton(
                                     icon = Icons.AutoMirrored.Filled.Sort,
                                     onClick = { showSortMenu = true },
-                                    size = 38.dp,
-                                    modifier = Modifier.padding(start = 3.dp, end = 6.dp),
+                                    size = CraftSizes.MinTouchTarget,
+                                    modifier = Modifier.padding(start = CraftSpacing.Xxs, end = CraftSpacing.Xs),
                                     contentDescription = stringResource(Res.string.files_sort)
                                 )
                                 SortMenu(
@@ -750,7 +784,7 @@ fun IplusFilesScreen(
                 IplusBatchActionDock(
                     selectedCount = state.selectionCount,
                     onDownload = { viewModel.downloadSelected() },
-                    onMove = { viewModel.cutSelected() },
+                    onMove = { showMovePicker = true },
                     onSecureZip = { showSecureZipSheet = true },
                     onDelete = { confirmTrash = true },
                     onClearSelection = { viewModel.clearSelection() },
@@ -905,17 +939,7 @@ fun IplusFilesScreen(
         }
     }
 
-    val fileSharer = LocalFileSharer.current
-    val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
-    LaunchedEffect(Unit) {
-        viewModel.shareRequests.collect { request ->
-            if (onShareToDewanGram != null) {
-                onShareToDewanGram(request.paths)
-            } else {
-                fileSharer.share(request.paths, request.mimeType, shareChooserTitle)
-            }
-        }
-    }
+    CollectShareHost(session = viewModel.shareSession)
 
     val sharedUris by viewModel.sharedUris.collectAsStateWithLifecycle()
     if (sharedUris.isNotEmpty()) {
@@ -937,10 +961,14 @@ fun IplusFilesScreen(
     infoTarget?.let { file ->
         FileInfoSheet(
             file = file,
-            onDismiss = viewModel::dismissInfo,
-            onShareToDewanGram = { targetFile ->
-                onShareToDewanGram?.invoke(listOf(targetFile.localPath ?: targetFile.name))
-            }
+            onDismiss = viewModel::dismissInfo
+        )
+    }
+
+    shareLinkTarget?.let { file ->
+        ShareLinkDialog(
+            file = file,
+            onDismiss = { shareLinkTarget = null }
         )
     }
 }
@@ -1030,7 +1058,7 @@ private fun CrumbLabel(
             .then(
                 if (current) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
             )
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.Xxs)
     )
 }
 
@@ -1117,8 +1145,8 @@ private fun FilesContent(
             top = 12.dp,
             bottom = 36.dp + LocalBottomBarInset.current + navBarsBottom
         ),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Xs),
+        verticalArrangement = Arrangement.spacedBy(CraftSpacing.Xs)
     ) {
         items(
             count = state.folders.size,
@@ -1306,8 +1334,9 @@ private const val FOCUS_PAGE_WAIT_MS = 5_000L
 private const val FOCUS_HIGHLIGHT_MS = 1_800L
 private const val FOCUS_TINT_ALPHA = 0.9f
 private const val FOCUS_FILL_SCALE = 0.25f
-private val FOCUS_OUTLINE_WIDTH = 3.dp
-private val FOCUS_TINT_RADIUS = 18.dp
+private val FOCUS_OUTLINE_WIDTH = 4.dp
+// Matches CraftShapes.Card (the clip shape of every item this tint draws over).
+private val FOCUS_TINT_RADIUS = CraftRadius.Lg
 
 @Composable
 fun FilesScreen(

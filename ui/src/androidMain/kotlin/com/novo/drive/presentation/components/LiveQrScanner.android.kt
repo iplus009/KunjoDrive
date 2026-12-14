@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -64,7 +65,8 @@ actual fun LiveQrScanner(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    var fired by remember { mutableStateOf(false) }
+    val fired = remember { AtomicBoolean(false) }
+    var cameraError by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -119,7 +121,7 @@ actual fun LiveQrScanner(
                             .build()
 
                         analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                            if (fired || isDisposed.get()) {
+                            if (fired.get() || isDisposed.get()) {
                                 imageProxy.close()
                                 return@setAnalyzer
                             }
@@ -138,8 +140,7 @@ actual fun LiveQrScanner(
                                 scanner.process(image)
                                     .addOnSuccessListener { barcodes ->
                                         val value = barcodes.firstOrNull()?.rawValue
-                                        if (!fired && !isDisposed.get() && !value.isNullOrBlank()) {
-                                            fired = true
+                                        if (!isDisposed.get() && !value.isNullOrBlank() && fired.compareAndSet(false, true)) {
                                             onResult(value.trim())
                                         }
                                     }
@@ -157,17 +158,48 @@ actual fun LiveQrScanner(
                             }
                         }
 
-                        cameraProvider.unbindAll()
-                        cameraProvider.bindToLifecycle(
-                            lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview,
-                            analysis
-                        )
+                        val bound = runCatching {
+                            cameraProvider.unbindAll()
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                preview,
+                                analysis
+                            )
+                        }.recoverCatching {
+                            cameraProvider.unbindAll()
+                            cameraProvider.bindToLifecycle(
+                                lifecycleOwner,
+                                CameraSelector.DEFAULT_FRONT_CAMERA,
+                                preview,
+                                analysis
+                            )
+                        }.isSuccess
+                        if (!bound) {
+                            cameraError = true
+                        }
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView
                 }
             )
+
+            if (cameraError) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "No usable camera found on this device",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onCancel) {
+                        Text("Close")
+                    }
+                }
+            }
 
             // Scan-frame overlay
             Box(
@@ -211,6 +243,7 @@ actual fun LiveQrScanner(
             onClick = onCancel,
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .statusBarsPadding()
                 .padding(16.dp)
         ) {
             Icon(

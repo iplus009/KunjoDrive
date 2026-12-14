@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import com.novo.drive.presentation.components.AvatarPickerSheet
-import kotlinx.coroutines.launch
+import com.novo.drive.presentation.components.craft.CraftBadge
+import com.novo.drive.presentation.components.craft.CraftCard
+import com.novo.drive.presentation.components.craft.CraftRadius
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -33,6 +37,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -96,10 +101,9 @@ fun SettingsScreen(
     val prefs by settingsRepository.preferences.collectAsState(initial = UserPreferences())
     val palette = LocalIplusPalette.current
     val isLight = palette.theme == AppTheme.LIGHT
-    val primaryText = if (isLight) Color(0xFF0F172A) else Color(0xFFDDE8F4)
-    val secondaryText = if (isLight) Color(0xFF475569) else Color(0xFF61738A)
+    val primaryText = MaterialTheme.colorScheme.onSurface
+    val secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
     val cyan = palette.accentPrimary
-    val violet = palette.accentSecondary
     val appVersion = LocalAppVersion.current
     val multiFilePicker = LocalMultiFilePicker.current
 
@@ -170,50 +174,40 @@ fun SettingsScreen(
         ) {
             Spacer(Modifier.height(2.dp))
 
-            // HUSSUU 05 — Profile Header Card
-            val profileShape = CutCornerShape(topEnd = 16.dp, bottomStart = 16.dp)
+            val profileShape = CraftShapes.Card
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(profileShape)
-                    .background(
-                        Brush.linearGradient(
-                            if (isLight) {
-                                listOf(Color.White, Color(0xFFF1F5F9))
-                            } else {
-                                listOf(Color(0xFF101926), Color(0xFF0C0F19))
-                            }
-                        )
-                    )
+                    .background(palette.cardBackground)
                     .border(
-                        width = 1.dp,
-                        brush = Brush.linearGradient(
-                            listOf(cyan.copy(alpha = 0.45f), violet.copy(alpha = 0.30f))
-                        ),
+                        width = CraftSizes.Hairline,
+                        color = palette.cardBorder,
                         shape = profileShape
                     )
                     .clickable(role = Role.Button) { onOpenSection(SettingsSectionType.ACCOUNT) }
-                    .padding(14.dp),
+                    .padding(CraftSpacing.Md),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Sm)
             ) {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(CutCornerShape(topEnd = 10.dp, bottomStart = 10.dp))
+                        .clip(RoundedCornerShape(CraftRadius.Md))
                         .border(
-                            1.dp,
-                            cyan.copy(alpha = 0.55f),
-                            CutCornerShape(topEnd = 10.dp, bottomStart = 10.dp)
+                            CraftSizes.Hairline,
+                            palette.surfaceBorder,
+                            RoundedCornerShape(CraftRadius.Md)
                         )
                         .clickable { showAvatarSheet = true },
                     contentAlignment = Alignment.Center
                 ) {
-                    val photoPath = prefs.profilePhotoPath?.takeIf { it.isNotBlank() }
-                    val isValidPhoto = photoPath != null && (photoPath.startsWith("content://") || photoPath.startsWith("file://") || File(photoPath).exists())
-                    if (isValidPhoto) {
+                    val validPhotoPath = prefs.profilePhotoPath
+                        ?.takeIf { it.isNotBlank() }
+                        ?.takeIf { it.startsWith("content://") || it.startsWith("file://") || File(it).exists() }
+                    if (validPhotoPath != null) {
                         AsyncImage(
-                            model = if (photoPath!!.startsWith("content://") || photoPath.startsWith("file://")) photoPath else File(photoPath),
+                            model = if (validPhotoPath.startsWith("content://") || validPhotoPath.startsWith("file://")) validPhotoPath else File(validPhotoPath),
                             contentDescription = "Profile Photo",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
@@ -235,39 +229,23 @@ fun SettingsScreen(
                         } else {
                             if (isBn) "কুঞ্জ ড্রাইভ · ক্লাউড ভল্ট" else "Kunjo Drive · Cloud Vault"
                         },
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = primaryText
                     )
                     Text(
                         text = if (prefs.isFamilyMember) {
-                            "FAMILY SLOT #${prefs.familySlotIndex} · MAX 2 GB/FILE"
+                            "Family Slot #${prefs.familySlotIndex} · Max 2 GB/file"
                         } else {
-                            if (isBn) "আনলিমিটেড টেলিগ্রাম ক্লাউড · E2E সুরক্ষিত" else "Unlimited Telegram cloud · E2E secured"
+                            if (isBn) "টেলিগ্রাম ক্লাউড · E2E এনক্রিপ্টেড" else "Telegram cloud · E2E encrypted"
                         },
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 0.5.sp,
+                        style = MaterialTheme.typography.bodySmall,
                         color = secondaryText
                     )
                 }
-                val badgeShape = CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp)
-                Box(
-                    modifier = Modifier
-                        .clip(badgeShape)
-                        .background(cyan.copy(alpha = 0.12f))
-                        .border(1.dp, cyan.copy(alpha = 0.45f), badgeShape)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (prefs.isFamilyMember) "FAMILY" else "OWNER",
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.4.sp,
-                        color = cyan
-                    )
-                }
+                CraftBadge(
+                    text = if (prefs.isFamilyMember) "Family" else "Owner",
+                    accent = cyan
+                )
             }
 
             // Kunjo Cloud Profile Card
@@ -310,9 +288,9 @@ fun SettingsScreen(
                     Text(
                         text = if (prefs.kunjoUsername.isNotBlank()) {
                             val accType = if (prefs.kunjoAccountType == "SUB") {
-                                if (isBn) "👨‍👩‍👧 সাব-অ্যাকাউন্ট" else "👨‍👩‍👧 Sub-Account"
+                                if (isBn) "সাব-অ্যাকাউন্ট" else "Sub-Account"
                             } else {
-                                if (isBn) "👑 মেইন ড্রাইভ" else "👑 Main Drive"
+                                if (isBn) "মেইন ড্রাইভ" else "Main Drive"
                             }
                             if (isBn) "$accType · প্রোফাইল ও সেটিংস" else "$accType · Profile & Settings"
                         } else {
@@ -340,6 +318,9 @@ fun SettingsScreen(
                 val queryLower = searchQuery.trim().lowercase()
                 val matchesFamily = listOf("family", "ফ্যামিলি", "slot", "qr", "pin", "মেম্বার")
                     .any { it.contains(queryLower) || queryLower.contains(it) }
+                val matchesAdmin = !prefs.isFamilyMember &&
+                    listOf("admin", "telemetry", "insights", "অ্যাডমিন", "টেলিমেট্রি")
+                        .any { it.contains(queryLower) || queryLower.contains(it) }
                 val matchedSections = sectionMeta.filter { (section, title, subtitle) ->
                     section.name.lowercase().contains(queryLower) ||
                         title.lowercase().contains(queryLower) ||
@@ -348,8 +329,11 @@ fun SettingsScreen(
                             kw.contains(queryLower) || queryLower.contains(kw)
                         }
                 }
+                val totalMatches = matchedSections.size +
+                    (if (matchesFamily) 1 else 0) +
+                    (if (matchesAdmin) 1 else 0)
                 SettingsCardContainer(
-                    title = if (isBn) "অনুসন্ধানের ফলাফল (${matchedSections.size + if (matchesFamily) 1 else 0})" else "Search results (${matchedSections.size + if (matchesFamily) 1 else 0})",
+                    title = if (isBn) "অনুসন্ধানের ফলাফল ($totalMatches)" else "Search results ($totalMatches)",
                     isLight = isLight,
                     secondaryText = secondaryText
                 ) {
@@ -363,6 +347,16 @@ fun SettingsScreen(
                             onClick = onOpenFamilyDashboard
                         )
                     }
+                    if (matchesAdmin) {
+                        SettingsNavRow(
+                            icon = Icons.Filled.Shield,
+                            title = if (isBn) "অ্যাডমিন টেলিমেট্রি" else "Admin Insights & Telemetry",
+                            subtitle = if (isBn) "ব্যবহারকারী পরিসংখ্যান ও দেশভিত্তিক বিশ্লেষণ" else "User counts & regional analytics",
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            onClick = onOpenAdminDashboard
+                        )
+                    }
                     matchedSections.forEach { (section, title, subtitle) ->
                         SettingsNavRow(
                             icon = section.icon,
@@ -373,7 +367,7 @@ fun SettingsScreen(
                             onClick = { onOpenSection(section) }
                         )
                     }
-                    if (!matchesFamily && matchedSections.isEmpty()) {
+                    if (!matchesFamily && !matchesAdmin && matchedSections.isEmpty()) {
                         Text(
                             text = if (isBn) "কোনো সেটিংস খুঁজে পাওয়া যায়নি" else "No matching settings found",
                             color = secondaryText,
@@ -423,39 +417,39 @@ fun SettingsScreen(
                         AppTheme.SYSTEM -> isSystemDark
                         else -> true
                     }
-                    val rowShape = CutCornerShape(topEnd = 10.dp, bottomStart = 10.dp)
-                    val chipShape = CutCornerShape(topEnd = 7.dp, bottomStart = 7.dp)
+                    val rowShape = CraftShapes.CardCompact
+                    val chipShape = RoundedCornerShape(CraftRadius.Sm)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(rowShape)
-                            .background(if (isLight) Color.White.copy(alpha = 0.9f) else Color(0xFF10141F))
+                            .background(palette.cardBackground)
                             .border(
-                                width = 1.dp,
-                                color = if (isLight) Color(0xFF0F172A).copy(alpha = 0.10f) else Color.White.copy(alpha = 0.06f),
+                                width = CraftSizes.Hairline,
+                                color = palette.cardBorder,
                                 shape = rowShape
                             )
-                            .padding(horizontal = 13.dp, vertical = 11.dp),
+                            .padding(horizontal = CraftSpacing.Md, vertical = CraftSpacing.Sm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Sm)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(chipShape)
-                                    .background(cyan.copy(alpha = 0.10f))
-                                    .border(1.dp, cyan.copy(alpha = 0.25f), chipShape),
+                                    .background(cyan.copy(alpha = 0.12f))
+                                    .border(CraftSizes.Hairline, cyan.copy(alpha = 0.24f), chipShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.DarkMode,
                                     contentDescription = null,
-                                    tint = Color(0xFF7CF0FF),
-                                    modifier = Modifier.size(18.dp)
+                                    tint = cyan,
+                                    modifier = Modifier.size(CraftSizes.IconSm)
                                 )
                             }
                             Column {
@@ -559,6 +553,16 @@ fun SettingsScreen(
                         secondaryText = secondaryText,
                         onClick = { onOpenSection(SettingsSectionType.ADVANCED) }
                     )
+                    if (!prefs.isFamilyMember) {
+                        SettingsNavRow(
+                            icon = Icons.Filled.Shield,
+                            title = if (isBn) "অ্যাডমিন টেলিমেট্রি" else "Admin Insights & Telemetry",
+                            subtitle = if (isBn) "ব্যবহারকারী পরিসংখ্যান ও দেশভিত্তিক বিশ্লেষণ" else "User counts & regional analytics",
+                            primaryText = primaryText,
+                            secondaryText = secondaryText,
+                            onClick = onOpenAdminDashboard
+                        )
+                    }
                     SettingsNavRow(
                         icon = SettingsSectionType.ABOUT.icon,
                         title = stringResource(SettingsSectionType.ABOUT.titleRes),
@@ -569,33 +573,28 @@ fun SettingsScreen(
                     )
                 }
 
-                // Bottom HUSSUU Version Readout Card
-                val footerShape = CutCornerShape(topEnd = 10.dp, bottomStart = 10.dp)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(footerShape)
-                        .background(if (isLight) Color(0xFFF1F5F9) else Color(0xFF0B0E16))
-                        .border(1.dp, cyan.copy(alpha = 0.22f), footerShape)
-                        .padding(vertical = 12.dp, horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                CraftCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CraftShapes.CardCompact,
+                    containerColor = palette.surfaceColor,
+                    borderColor = palette.surfaceBorder
                 ) {
-                    Text(
-                        text = "KUNJO DRIVE v$appVersion",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.0.sp,
-                        color = cyan
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "SECURITY PATCH · VAULT 2.0 · HUSSUU UI",
-                        fontSize = 9.sp,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.4.sp,
-                        color = secondaryText
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Kunjo Drive v$appVersion",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = cyan
+                        )
+                        Spacer(Modifier.height(CraftSpacing.Xxs))
+                        Text(
+                            text = if (isBn) "এন্ড-টু-এন্ড এনক্রিপ্টেড · ভল্ট ২.০" else "Encrypted Cloud · Vault 2.0",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = secondaryText
+                        )
+                    }
                 }
             }
 
@@ -697,54 +696,43 @@ private fun SettingsNavRow(
     onClick: () -> Unit
 ) {
     val palette = LocalIplusPalette.current
-    val isLight = palette.theme == AppTheme.LIGHT
     val cyan = palette.accentPrimary
-    val rowShape = if (palette.theme == AppTheme.MINIMAL_DRIVE) {
-        RoundedCornerShape(14.dp)
-    } else {
-        CutCornerShape(topEnd = 10.dp, bottomStart = 10.dp)
-    }
-    val chipShape = CutCornerShape(topEnd = 7.dp, bottomStart = 7.dp)
+    val rowShape = CraftShapes.CardCompact
+    val chipShape = RoundedCornerShape(CraftRadius.Sm)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(rowShape)
-            .background(if (isLight) Color.White.copy(alpha = 0.92f) else Color(0xFF10141F))
+            .background(palette.cardBackground)
             .border(
-                width = 1.dp,
-                color = if (isLight) Color(0xFF0F172A).copy(alpha = 0.10f) else Color.White.copy(alpha = 0.06f),
+                width = CraftSizes.Hairline,
+                color = palette.cardBorder,
                 shape = rowShape
             )
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 11.dp),
+            .padding(horizontal = CraftSpacing.Md, vertical = CraftSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Sm)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(2.dp)
-                    .height(28.dp)
-                    .background(cyan.copy(alpha = 0.65f))
-            )
             Box(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(chipShape)
-                    .background(cyan.copy(alpha = 0.09f))
-                    .border(1.dp, cyan.copy(alpha = 0.25f), chipShape),
+                    .background(cyan.copy(alpha = 0.10f))
+                    .border(CraftSizes.Hairline, cyan.copy(alpha = 0.22f), chipShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (isLight) palette.accentPrimary else Color(0xFF7CF0FF),
-                    modifier = Modifier.size(18.dp)
+                    tint = cyan,
+                    modifier = Modifier.size(CraftSizes.IconSm)
                 )
             }
             Column {

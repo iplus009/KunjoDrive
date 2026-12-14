@@ -55,6 +55,7 @@ import com.novo.drive.domain.model.DriveFile
 import com.novo.drive.domain.model.FileSortField
 import com.novo.drive.domain.model.SortDirection
 import com.novo.drive.domain.repository.FileRepository
+import com.novo.drive.domain.repository.SettingsRepository
 import com.novo.drive.domain.repository.TrashRepository
 import com.novo.drive.presentation.common.CollectSnackbarMessages
 import com.novo.drive.presentation.common.Formatters
@@ -81,6 +82,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,7 +105,8 @@ data class StorageCleanerUiState(
 
 class StorageCleanerViewModel(
     fileRepository: FileRepository,
-    private val trashRepository: TrashRepository
+    private val trashRepository: TrashRepository,
+    private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     private val cleaning = MutableStateFlow(false)
@@ -143,6 +146,19 @@ class StorageCleanerViewModel(
         cleaning.value = true
         viewModelScope.launch {
             try {
+                val prefs = settingsRepository.preferences.first()
+                if (prefs.kunjoAccountType == "SUB") {
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            com.novo.drive.core.common.bi(
+                                "Deleting files or moving to trash is not permitted on a sub-account.",
+                                "সাব-অ্যাকাউন্টে ফাইল ডিলিট বা ট্র্যাশে পাঠানোর অনুমতি নেই",
+                                prefs.language
+                            )
+                        )
+                    )
+                    return@launch
+                }
                 val result = withContext(NonCancellable) {
                     trashRepository.moveFilesToTrash(ids)
                 }
@@ -173,10 +189,9 @@ fun StorageCleanerScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = LocalIplusPalette.current
-    val isLight = palette.theme == AppTheme.LIGHT
     val isBn = com.novo.drive.presentation.common.isBengaliUi()
-    val primaryText = if (isLight) Color(0xFF0F172A) else Color.White
-    val secondaryText = if (isLight) Color(0xFF475569) else Color.White.copy(alpha = 0.68f)
+    val primaryText = MaterialTheme.colorScheme.onBackground
+    val secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var confirmCleanAll by remember { mutableStateOf(false) }
@@ -432,7 +447,7 @@ fun StorageCleanerScreen(
                                     Icon(
                                         imageVector = Icons.Filled.DeleteOutline,
                                         contentDescription = "Move to Trash",
-                                        tint = Color(0xFFFF5252)
+                                        tint = MaterialTheme.colorScheme.error
                                     )
                                 }
                             }

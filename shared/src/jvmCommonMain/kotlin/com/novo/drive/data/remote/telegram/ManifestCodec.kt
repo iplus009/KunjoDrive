@@ -23,6 +23,40 @@ class ManifestCodec(
     }
 
     fun encode(manifest: RemoteFileManifest, encrypt: Boolean): String {
+        val raw = encodeRaw(manifest, encrypt)
+        if (raw.length <= MAX_CAPTION_LENGTH) return raw
+
+        var candidate = manifest
+        if (candidate.folderPath.isNotEmpty()) {
+            candidate = shrinkField(candidate, encrypt, candidate.folderPath.length, minLen = 0) { len ->
+                copy(folderPath = folderPath.take(len))
+            }
+            val encoded = encodeRaw(candidate, encrypt)
+            if (encoded.length <= MAX_CAPTION_LENGTH) return encoded
+        }
+
+        if (candidate.name.length > MIN_NAME_LENGTH) {
+            candidate = shrinkField(candidate, encrypt, candidate.name.length, minLen = MIN_NAME_LENGTH) { len ->
+                copy(name = truncateFileName(name, len))
+            }
+            val encoded = encodeRaw(candidate, encrypt)
+            if (encoded.length <= MAX_CAPTION_LENGTH) return encoded
+        }
+
+        if (candidate.extra.isNotEmpty()) {
+            candidate = candidate.copy(extra = emptyMap())
+            val encoded = encodeRaw(candidate, encrypt)
+            if (encoded.length <= MAX_CAPTION_LENGTH) return encoded
+        }
+
+        if (candidate.mimeType.length > MAX_MIME_FALLBACK_LENGTH) {
+            candidate = candidate.copy(mimeType = "application/octet-stream")
+        }
+
+        return encodeRaw(candidate, encrypt)
+    }
+
+    private fun encodeRaw(manifest: RemoteFileManifest, encrypt: Boolean): String {
         val fields = json.encodeToJsonElement(RemoteFileManifest.serializer(), manifest).jsonObject
         val payload = json.encodeToString(
             JsonObject.serializer(),
@@ -36,6 +70,39 @@ class ManifestCodec(
         } else {
             PREFIX_PLAIN + payload
         }
+    }
+
+    private inline fun shrinkField(
+        manifest: RemoteFileManifest,
+        encrypt: Boolean,
+        maxLen: Int,
+        minLen: Int,
+        crossinline update: RemoteFileManifest.(Int) -> RemoteFileManifest
+    ): RemoteFileManifest {
+        var lo = minLen
+        var hi = maxLen
+        var best = manifest.update(minLen)
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val candidate = manifest.update(mid)
+            if (encodeRaw(candidate, encrypt).length <= MAX_CAPTION_LENGTH) {
+                best = candidate
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return best
+    }
+
+    private fun truncateFileName(name: String, maxLen: Int): String {
+        if (name.length <= maxLen) return name
+        val dot = name.lastIndexOf('.')
+        if (dot > 0 && name.length - dot in 2..12 && name.length - dot < maxLen) {
+            val ext = name.substring(dot)
+            return name.take(maxLen - ext.length) + ext
+        }
+        return name.take(maxLen)
     }
 
     fun decode(caption: String): RemoteFileManifest? = runCatching {
@@ -71,5 +138,8 @@ class ManifestCodec(
     companion object {
         private const val PREFIX_PLAIN = "td1:"
         private const val PREFIX_ENCRYPTED = "tde1:"
+        internal const val MAX_CAPTION_LENGTH = 1024
+        private const val MIN_NAME_LENGTH = 16
+        private const val MAX_MIME_FALLBACK_LENGTH = 64
     }
 }

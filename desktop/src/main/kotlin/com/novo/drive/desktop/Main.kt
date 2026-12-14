@@ -23,6 +23,7 @@ import com.novo.drive.core.media.ThumbnailModel
 import com.novo.drive.core.media.ThumbnailStore
 import com.novo.drive.core.media.thumbnailCacheKey
 import com.novo.drive.core.publish.PublishScheduler
+import com.novo.drive.core.transfer.TransferScheduler
 import com.novo.drive.desktop.di.desktopModule
 import com.novo.drive.desktop.resources.Res
 import com.novo.drive.desktop.resources.Res as DesktopRes
@@ -33,8 +34,16 @@ import com.novo.drive.desktop.ui.LocalFullscreenController
 import com.novo.drive.desktop.ui.ProvideDesktopPlatformActions
 import com.novo.drive.desktop.window.WindowsTitleBar
 import com.novo.drive.domain.model.AppTheme
+import com.novo.drive.domain.model.UserPreferences
 import com.novo.drive.core.logging.DebugLogController
+import com.novo.drive.data.local.database.IplusDriveDatabase
 import com.novo.drive.data.repository.FolderOwnershipRepair
+import com.novo.drive.desktop.media.DesktopThumbnailMemoryCache
+import com.novo.drive.desktop.media.MediaStreamServer
+import com.novo.drive.desktop.media.player.VlcPlayback
+import com.novo.drive.desktop.publish.DesktopPublishScheduler
+import com.novo.drive.desktop.transfer.DesktopTransferScheduler
+import com.novo.drive.domain.repository.CacheRepository
 import com.novo.drive.domain.repository.FileRepository
 import com.novo.drive.domain.repository.SettingsRepository
 import com.novo.drive.domain.repository.TransferRepository
@@ -44,12 +53,15 @@ import com.novo.drive.presentation.theme.systemDarkTheme
 import com.novo.drive.resources.Res as SharedRes
 import com.novo.drive.resources.app_name
 import java.awt.Dimension
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JOptionPane
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -59,13 +71,29 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.core.context.startKoin
 import org.koin.java.KoinJavaComponent.getKoin
 
+private var activeInstanceLock: SingleInstanceLock? = null
+private val shutdownCompleted = AtomicBoolean(false)
+
+private fun shutdownDesktopApp(backgroundScope: CoroutineScope) {
+    if (!shutdownCompleted.compareAndSet(false, true)) return
+    runCatching { backgroundScope.cancel() }
+    runCatching { getKoin().get<MediaStreamServer>().stop() }
+    runCatching { (getKoin().getOrNull<TransferScheduler>() as? DesktopTransferScheduler)?.shutdown() }
+    runCatching { (getKoin().getOrNull<PublishScheduler>() as? DesktopPublishScheduler)?.shutdown() }
+    runCatching { VlcPlayback.release() }
+    runCatching { getKoin().getOrNull<IplusDriveDatabase>()?.close() }
+    runCatching { activeInstanceLock?.release() }
+}
+
 fun main() {
-    SafeLog.verbose = true
+    val debugMode = System.getProperty("kunjo.debug") == "true"
+    SafeLog.verbose = debugMode
     startKoin {
         modules(desktopModule)
     }
     val storagePaths = getKoin().get<AppStoragePaths>()
-    if (!SingleInstanceLock(storagePaths.filesDir).acquire()) {
+    val lock = SingleInstanceLock(storagePaths.filesDir)
+    if (!lock.acquire()) {
         JOptionPane.showMessageDialog(
             null,
             runBlocking { getString(DesktopRes.string.app_already_running) },
@@ -74,9 +102,25 @@ fun main() {
         )
         exitProcess(0)
     }
+    activeInstanceLock = lock
     val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    getKoin().get<DebugLogController>().start(backgroundScope, alwaysVerbose = true)
+    Runtime.getRuntime().addShutdownHook(Thread { shutdownDesktopApp(backgroundScope) })
+    getKoin().get<DebugLogController>().start(backgroundScope, alwaysVerbose = debugMode)
     backgroundScope.launch {
+        runCatching {
+            val settingsRepository = getKoin().get<SettingsRepository>()
+            val cacheRepository = getKoin().get<CacheRepository>()
+            val prefs = settingsRepository.preferences.first()
+            if (prefs.thumbnailCacheVersion < UserPreferences.CURRENT_THUMBNAIL_CACHE_VERSION) {
+                cacheRepository.clearThumbnails()
+                settingsRepository.update {
+                    it.copy(thumbnailCacheVersion = UserPreferences.CURRENT_THUMBNAIL_CACHE_VERSION)
+                }
+            }
+            if (prefs.maxCacheSizeMb > 0) {
+                cacheRepository.enforceLimit(prefs.maxCacheSizeMb.toLong() * 1024L * 1024L)
+            }
+        }
         runCatching { getKoin().get<TransferRepository>().recoverOrphanedTransfers() }
         runCatching { getKoin().get<FileRepository>().sweepImportOrphans() }
         runCatching { getKoin().get<FolderOwnershipRepair>().refileStrayFiles() }
@@ -99,7 +143,10 @@ fun main() {
             )
         }
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                shutdownDesktopApp(backgroundScope)
+                exitApplication()
+            },
             title = stringResource(SharedRes.string.app_name),
             icon = painterResource(Res.drawable.app_icon),
             state = windowState
@@ -110,11 +157,14 @@ fun main() {
                     .components {
                         add(ThumbnailFetcherFactory(getKoin().get<ThumbnailStore>()))
                         add(Keyer<ThumbnailModel> { data, _: Options ->
-                            thumbnailCacheKey(data.fileId)
+                            thumbnailCacheKey(data.fileId, data.bucket)
                         })
                     }
                     .crossfade(true)
                     .build()
+                    .also { loader ->
+                        getKoin().get<DesktopThumbnailMemoryCache>().attach(loader)
+                    }
             }
             val settingsRepository = remember { getKoin().get<SettingsRepository>() }
             val theme by remember {

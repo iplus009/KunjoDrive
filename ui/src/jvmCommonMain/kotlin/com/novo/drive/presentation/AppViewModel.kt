@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.novo.drive.core.security.AppLockManager
 import com.novo.drive.core.telegram.TelegramAuthState
+import com.novo.drive.domain.model.AccountRole
 import com.novo.drive.domain.model.BackupTrigger
 import com.novo.drive.domain.model.LayoutDensity
 import com.novo.drive.domain.repository.BackupRepository
@@ -166,7 +167,35 @@ class AppViewModel(
                     it.copy(
                         onboardingComplete = false,
                         storageChatId = null,
-                        backupFolders = emptySet()
+                        backupFolders = emptySet(),
+                        appLockEnabled = false,
+                        blockScreenCapture = false,
+                        keyBackupCreated = false,
+                        folderOwnershipRepaired = false,
+                        vaultPinSalt = "",
+                        vaultPinHash = "",
+                        decoyVaultPinHash = "",
+                        decoyVaultPinSalt = "",
+                        vaultLockoutUntilMs = 0L,
+                        vaultFailedAttempts = 0,
+                        secondVaultFileIds = emptySet(),
+                        secondVaultFolderIds = emptySet(),
+                        streamBridgePin = "",
+                        accountRole = AccountRole.OWNER,
+                        familySlotIndex = 0,
+                        familyMemberName = "",
+                        familyQuotaBytes = 0L,
+                        familyExpiresAtMs = 0L,
+                        familyGrantSignature = "",
+                        familySubKeyBase64 = "",
+                        avatarType = "EMOJI",
+                        avatarValue = "👤",
+                        profilePhotoPath = null,
+                        kunjoAccountType = "MAIN",
+                        kunjoUsername = "",
+                        kunjoAuthHash = "",
+                        kunjoMaxStreamSizeMb = 0,
+                        kunjoCanUpload = true
                     )
                 }
             }

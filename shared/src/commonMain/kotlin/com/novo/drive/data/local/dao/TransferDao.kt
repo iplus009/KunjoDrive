@@ -27,6 +27,16 @@ interface TransferDao {
     suspend fun unfinishedFileIds(fileIds: List<String>): List<String>
 
     @Query(
+        """SELECT fileId FROM transfers
+           WHERE fileId IN (:fileIds) AND type IN (:types)
+             AND state IN ('QUEUED', 'RUNNING', 'PAUSED')"""
+    )
+    suspend fun unfinishedFileIdsOfTypes(
+        fileIds: List<String>,
+        types: List<TransferType>
+    ): List<String>
+
+    @Query(
         """UPDATE transfers SET backupSessionId = :sessionId
            WHERE fileId IN (:fileIds) AND state IN ('QUEUED', 'RUNNING')"""
     )
@@ -81,6 +91,16 @@ interface TransferDao {
     )
     suspend fun unfinishedIdsForFiles(fileIds: List<String>): List<String>
 
+    @Query(
+        """SELECT id FROM transfers
+            WHERE fileId IN (:fileIds) AND type IN (:types)
+              AND state IN ('QUEUED', 'RUNNING', 'PAUSED')"""
+    )
+    suspend fun unfinishedIdsForFilesOfTypes(
+        fileIds: List<String>,
+        types: List<TransferType>
+    ): List<String>
+
     @Query("SELECT * FROM transfers WHERE state = 'QUEUED' ORDER BY priority DESC, createdAt ASC LIMIT :limit")
     suspend fun nextQueued(limit: Int): List<TransferEntity>
 
@@ -122,6 +142,7 @@ interface TransferDao {
 
     @Query(
         """UPDATE transfers SET state = :completed, transferredBytes = sizeBytes,
+           stage = NULL, speedBytesPerSecond = 0,
            completedAt = :completedAt, updatedAt = :completedAt WHERE id = :id"""
     )
     suspend fun setCompleted(

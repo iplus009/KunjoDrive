@@ -2,6 +2,7 @@ package com.novo.drive.core.network
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -32,30 +33,9 @@ data class KunjoUserDto(
     val device_model: String = "Unknown",
     val ip_address: String? = null,
     val app_version: String = Secrets.APP_VERSION,
-    // DewanGram fields
-    val dewangram_username: String? = null,
     val telegram_user_id: Long? = null,
     val telegram_linked_at: Long? = null,
     val last_seen_at: Long? = null
-)
-
-/** Lightweight search result for DewanGram user discovery — no sensitive data. */
-data class DewanGramUserSearchResult(
-    val id: String,
-    val dewangramUsername: String,
-    val telegramUserId: Long,
-    val telegramUsername: String? = null
-)
-
-/** Internal DTO for search results from Supabase. */
-@Serializable
-private data class DewanGramSearchDto(
-    val id: String? = null,
-    val username: String? = null,
-    val dewangram_username: String? = null,
-    val telegram_user_id: Long? = null,
-    val telegram_username: String? = null,
-    val ip_address: String? = null
 )
 
 @Serializable
@@ -71,7 +51,35 @@ private data class KunjoUserCreateRequest(
     val city: String = "Unknown",
     val isp: String = "Unknown",
     val device_model: String = "Unknown",
+    val ip_address: String? = null,
+    val app_version: String = Secrets.APP_VERSION,
+    val telegram_user_id: Long? = null,
+    val telegram_linked_at: Long? = null
+)
+
+@Serializable
+private data class KunjoUserLegacyCreateRequest(
+    val username: String,
+    val auth_hash: String,
+    val encrypted_session_blob: String,
+    val encryption_salt: String,
+    val iv_vector: String,
+    val primary_channel_id: Long? = null,
+    val account_type: String = "MAIN",
+    val country: String = "Unknown",
+    val city: String = "Unknown",
+    val isp: String = "Unknown",
+    val device_model: String = "Unknown",
+    val ip_address: String? = null,
     val app_version: String = Secrets.APP_VERSION
+)
+
+@Serializable
+private data class UpdateUsernameRpcRequest(
+    val p_old_username: String,
+    val p_new_username: String,
+    val p_auth_hash: String? = null,
+    val p_telegram_user_id: Long? = null
 )
 
 @Serializable
@@ -108,11 +116,6 @@ private data class IpAddressTelegramLinkPatch(
 )
 
 @Serializable
-private data class DewangramUsernamePatch(
-    val dewangram_username: String
-)
-
-@Serializable
 private data class LastSeenPatch(
     val last_seen_at: Long
 )
@@ -144,6 +147,27 @@ sealed interface SupabaseRegisterOutcome {
     data class NetworkFailure(val message: String) : SupabaseRegisterOutcome
 }
 
+sealed interface SupabaseLookupResult<out T> {
+    data class Found<T>(val value: T) : SupabaseLookupResult<T>
+    data object NotFound : SupabaseLookupResult<Nothing>
+    data class Error(val message: String) : SupabaseLookupResult<Nothing>
+}
+
+internal enum class PatchOutcome {
+    Updated,
+    RejectedOrNotFound,
+    MissingColumn,
+    Failed
+}
+
+/**
+ * Client-side PostgREST wrapper for Kunjo Drive account metadata.
+ *
+ * Security note: This client authenticates using the app-bundled Supabase anon key (`Secrets.SUPABASE_KEY`).
+ * Client-side query filters and RPC proofs below are defense-in-depth; production security requires
+ * matching Supabase Row-Level Security (RLS) policies and `SECURITY DEFINER` RPC functions on the
+ * backend to enforce ownership and block arbitrary direct table mutations.
+ */
 object SupabaseRestClient {
 
     private val BASE_URL get() = Secrets.SUPABASE_URL
@@ -151,9 +175,91 @@ object SupabaseRestClient {
 
     private val isConfigured get() = BASE_URL.isNotBlank() && API_KEY.isNotBlank()
 
+    // Only select columns required by authentication/account restoration flows (omit geo/device telemetry).
+    internal const val AUTH_USER_SELECT_COLUMNS =
+        "id,username,auth_hash,encrypted_session_blob,encryption_salt,iv_vector," +
+            "primary_channel_id,account_type,ip_address,telegram_user_id,telegram_linked_at"
+
+    internal const val LEGACY_AUTH_USER_SELECT_COLUMNS =
+        "id,username,auth_hash,encrypted_session_blob,encryption_salt,iv_vector," +
+            "primary_channel_id,account_type,ip_address"
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private val patchJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+        explicitNulls = false
+    }
+
+    private fun normalizeUsername(raw: String): String =
+        raw.trim().lowercase().removePrefix("@")
+
+    internal fun encodeSessionCredentialPatch(
+        authHash: String,
+        encryptedBlob: String,
+        ivVector: String,
+        primaryChannelId: Long?,
+        encryptionSalt: String?
+    ): String = if (primaryChannelId != null) {
+        patchJson.encodeToString(
+            SessionCredentialWithChannelPatch(
+                auth_hash = authHash,
+                encrypted_session_blob = encryptedBlob,
+                iv_vector = ivVector,
+                encryption_salt = encryptionSalt?.takeIf { it.isNotBlank() },
+                primary_channel_id = primaryChannelId
+            )
+        )
+    } else {
+        patchJson.encodeToString(
+            SessionCredentialPatch(
+                auth_hash = authHash,
+                encrypted_session_blob = encryptedBlob,
+                iv_vector = ivVector,
+                encryption_salt = encryptionSalt?.takeIf { it.isNotBlank() }
+            )
+        )
+    }
+
+    internal fun isMissingTelegramColumnError(result: SupabaseLookupResult<*>): Boolean =
+        result is SupabaseLookupResult.Error &&
+            result.message.startsWith("HTTP 400") &&
+            (
+                result.message.contains("telegram_user_id", ignoreCase = true) ||
+                    result.message.contains("telegram_linked_at", ignoreCase = true)
+                )
+
+    internal inline fun fetchWithLegacySelectFallback(
+        fetch: (selectCols: String) -> SupabaseLookupResult<KunjoUserDto>
+    ): SupabaseLookupResult<KunjoUserDto> {
+        val primary = fetch(AUTH_USER_SELECT_COLUMNS)
+        return if (isMissingTelegramColumnError(primary)) {
+            fetch(LEGACY_AUTH_USER_SELECT_COLUMNS)
+        } else {
+            primary
+        }
+    }
+
+    internal fun combineTelegramLookupResults(
+        primary: SupabaseLookupResult<KunjoUserDto>,
+        fallback: SupabaseLookupResult<KunjoUserDto>
+    ): SupabaseLookupResult<KunjoUserDto> = when {
+        primary is SupabaseLookupResult.Found -> primary
+        fallback is SupabaseLookupResult.Found -> fallback
+        primary is SupabaseLookupResult.NotFound && fallback is SupabaseLookupResult.NotFound ->
+            SupabaseLookupResult.NotFound
+        // Allow legacy tables lacking the telegram_user_id / telegram_linked_at column (HTTP 400 mentioning it)
+        // to resolve cleanly as NotFound when the ip_address fallback finds no row.
+        fallback is SupabaseLookupResult.NotFound &&
+            isMissingTelegramColumnError(primary) ->
+            SupabaseLookupResult.NotFound
+        primary is SupabaseLookupResult.Error -> primary
+        else -> fallback
     }
 
     private fun openConnection(endpoint: String, method: String): HttpURLConnection {
@@ -169,24 +275,79 @@ object SupabaseRestClient {
         return conn
     }
 
-    suspend fun getUserByUsername(username: String): KunjoUserDto? = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext null
+    private fun KunjoUserDto.withResolvedTelegramUserId(): KunjoUserDto {
+        if (telegram_user_id != null && telegram_user_id > 0L) return this
+        val (markerId, _) = decodeTelegramLinkMarker(ip_address)
+        return if (markerId > 0L) copy(telegram_user_id = markerId) else this
+    }
+
+    private fun fetchFirstUserDetailed(endpoint: String): SupabaseLookupResult<KunjoUserDto> {
         var conn: HttpURLConnection? = null
-        try {
-            val encodedUsername = URLEncoder.encode(username.trim().lowercase(), "UTF-8")
-            conn = openConnection("/kunjo_users?username=eq.$encodedUsername&select=*", "GET")
-            if (conn.responseCode == 200) {
+        return try {
+            conn = openConnection(endpoint, "GET")
+            val code = conn.responseCode
+            if (code == 200) {
                 val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-                val array = json.decodeFromString<List<KunjoUserDto>>(responseText)
-                return@withContext array.firstOrNull()
+                val user = json.decodeFromString<List<KunjoUserDto>>(responseText)
+                    .firstOrNull()
+                    ?.withResolvedTelegramUserId()
+                if (user != null) SupabaseLookupResult.Found(user) else SupabaseLookupResult.NotFound
+            } else {
+                val err = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } }
+                    .getOrNull()
+                    .orEmpty()
+                SupabaseLookupResult.Error("HTTP $code ${err.take(120)}".trim())
             }
-        } catch (_: Throwable) {
-            // Log and fallback
+        } catch (t: Throwable) {
+            SupabaseLookupResult.Error(t.message ?: t::class.simpleName.orEmpty())
         } finally {
             conn?.disconnect()
         }
-        null
     }
+
+    suspend fun getUserByUsername(username: String): KunjoUserDto? = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext null
+        val cleanUser = normalizeUsername(username)
+        if (cleanUser.isBlank()) return@withContext null
+        val encodedUsername = URLEncoder.encode(cleanUser, "UTF-8")
+        (fetchWithLegacySelectFallback { cols ->
+            fetchFirstUserDetailed("/kunjo_users?username=eq.$encodedUsername&select=$cols")
+        } as? SupabaseLookupResult.Found)?.value
+    }
+
+    suspend fun getUserByTelegramUserIdDetailed(telegramUserId: Long): SupabaseLookupResult<KunjoUserDto> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured) return@withContext SupabaseLookupResult.Error("Cloud backend is not configured.")
+            if (telegramUserId <= 0L) return@withContext SupabaseLookupResult.NotFound
+            val primary = fetchFirstUserDetailed(
+                "/kunjo_users?telegram_user_id=eq.$telegramUserId&select=$AUTH_USER_SELECT_COLUMNS&limit=1"
+            )
+            if (primary is SupabaseLookupResult.Found) return@withContext primary
+            val fallback = fetchWithLegacySelectFallback { cols ->
+                fetchFirstUserDetailed(
+                    "/kunjo_users?ip_address=like.${URLEncoder.encode("tg:$telegramUserId:*", "UTF-8")}&select=$cols&limit=1"
+                )
+            }
+            combineTelegramLookupResults(primary, fallback)
+        }
+
+    suspend fun getUserByTelegramUserId(telegramUserId: Long): KunjoUserDto? =
+        (getUserByTelegramUserIdDetailed(telegramUserId) as? SupabaseLookupResult.Found)?.value
+
+    suspend fun getUserByPrimaryChannelIdDetailed(channelId: Long): SupabaseLookupResult<KunjoUserDto> =
+        withContext(Dispatchers.IO) {
+            if (!isConfigured) return@withContext SupabaseLookupResult.Error("Cloud backend is not configured.")
+            if (channelId == 0L) return@withContext SupabaseLookupResult.NotFound
+            // Telegram supergroup/channel IDs are negative; only 0L is invalid.
+            fetchWithLegacySelectFallback { cols ->
+                fetchFirstUserDetailed(
+                    "/kunjo_users?primary_channel_id=eq.$channelId&account_type=eq.MAIN&order=id.desc&select=$cols&limit=1"
+                )
+            }
+        }
+
+    suspend fun getUserByPrimaryChannelId(channelId: Long): KunjoUserDto? =
+        (getUserByPrimaryChannelIdDetailed(channelId) as? SupabaseLookupResult.Found)?.value
 
     suspend fun registerUser(user: KunjoUserDto): Boolean =
         registerUserDetailed(user) is SupabaseRegisterOutcome.Success
@@ -197,16 +358,33 @@ object SupabaseRestClient {
         else -> SupabaseRegisterOutcome.HttpFailure(code, errorBody.take(160))
     }
 
-    suspend fun registerUserDetailed(user: KunjoUserDto): SupabaseRegisterOutcome = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext SupabaseRegisterOutcome.MissingConfiguration
+    private fun postCreateUser(payload: String): Pair<Int, String> {
         var conn: HttpURLConnection? = null
-        try {
+        return try {
             conn = openConnection("/kunjo_users", "POST")
             conn.setRequestProperty("Prefer", "return=representation")
             conn.doOutput = true
+            conn.outputStream.bufferedWriter().use { it.write(payload) }
+            val code = conn.responseCode
+            val errText = if (code in 200..204 || code == 409) {
+                ""
+            } else {
+                runCatching {
+                    conn.errorStream?.bufferedReader()?.use { it.readText() }
+                }.getOrNull().orEmpty()
+            }
+            code to errText
+        } finally {
+            conn?.disconnect()
+        }
+    }
 
+    suspend fun registerUserDetailed(user: KunjoUserDto): SupabaseRegisterOutcome = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext SupabaseRegisterOutcome.MissingConfiguration
+        try {
+            val cleanUser = user.username.trim().lowercase().removePrefix("@")
             val createPayload = KunjoUserCreateRequest(
-                username = user.username.trim().lowercase().removePrefix("@"),
+                username = cleanUser,
                 auth_hash = user.auth_hash,
                 encrypted_session_blob = user.encrypted_session_blob,
                 encryption_salt = user.encryption_salt,
@@ -217,25 +395,44 @@ object SupabaseRestClient {
                 city = user.city,
                 isp = user.isp,
                 device_model = user.device_model,
-                app_version = Secrets.APP_VERSION
+                ip_address = user.ip_address,
+                app_version = Secrets.APP_VERSION,
+                telegram_user_id = user.telegram_user_id,
+                telegram_linked_at = user.telegram_linked_at
             )
-            val payload = json.encodeToString(createPayload)
-            conn.outputStream.bufferedWriter().use { it.write(payload) }
-
-            val code = conn.responseCode
-            val errText = if (code in 200..204 || code == 409) {
-                ""
-            } else {
-                runCatching {
-                    conn.errorStream?.bufferedReader()?.use { it.readText() }
-                }.getOrNull().orEmpty()
+            var (code, errText) = postCreateUser(json.encodeToString(createPayload))
+            if (code == 400 && (user.telegram_user_id != null || user.telegram_linked_at != null)) {
+                val legacyPayload = KunjoUserLegacyCreateRequest(
+                    username = cleanUser,
+                    auth_hash = user.auth_hash,
+                    encrypted_session_blob = user.encrypted_session_blob,
+                    encryption_salt = user.encryption_salt,
+                    iv_vector = user.iv_vector,
+                    primary_channel_id = user.primary_channel_id,
+                    account_type = user.account_type,
+                    country = user.country,
+                    city = user.city,
+                    isp = user.isp,
+                    device_model = user.device_model,
+                    ip_address = user.ip_address,
+                    app_version = Secrets.APP_VERSION
+                )
+                val retry = postCreateUser(json.encodeToString(legacyPayload))
+                code = retry.first
+                errText = retry.second
             }
             parseRegisterResponse(code, errText)
         } catch (t: Throwable) {
             SupabaseRegisterOutcome.NetworkFailure(t.message ?: t::class.simpleName.orEmpty())
-        } finally {
-            conn?.disconnect()
         }
+    }
+
+    private fun patchHeaders(preferRepresentation: Boolean = true): Map<String, String> = buildMap {
+        put("apikey", API_KEY)
+        put("Authorization", "Bearer $API_KEY")
+        put("Content-Type", "application/json")
+        put("Accept", "application/json")
+        if (preferRepresentation) put("Prefer", "return=representation")
     }
 
     suspend fun updateSessionCredentials(
@@ -244,45 +441,117 @@ object SupabaseRestClient {
         encryptedBlob: String,
         ivVector: String,
         primaryChannelId: Long?,
-        encryptionSalt: String? = null
+        encryptionSalt: String? = null,
+        expectedCurrentAuthHash: String? = null,
+        verifiedTelegramUserId: Long? = null
     ): Boolean = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext false
-        var conn: HttpURLConnection? = null
-        try {
-            val encodedUsername = URLEncoder.encode(username.trim().lowercase(), "UTF-8")
-            conn = openConnection("/kunjo_users?username=eq.$encodedUsername", "PATCH")
-            conn.setRequestProperty("Prefer", "return=representation")
-            conn.doOutput = true
+        updateSessionCredentialsWith(
+            username = username,
+            authHash = authHash,
+            encryptedBlob = encryptedBlob,
+            ivVector = ivVector,
+            primaryChannelId = primaryChannelId,
+            encryptionSalt = encryptionSalt,
+            expectedCurrentAuthHash = expectedCurrentAuthHash,
+            verifiedTelegramUserId = verifiedTelegramUserId,
+            executePatch = ::patchOutcome
+        )
+    }
 
-            val updatePayload = if (primaryChannelId != null) {
-                json.encodeToString(
-                    SessionCredentialWithChannelPatch(
-                        auth_hash = authHash,
-                        encrypted_session_blob = encryptedBlob,
-                        iv_vector = ivVector,
-                        encryption_salt = encryptionSalt,
-                        primary_channel_id = primaryChannelId
-                    )
-                )
-            } else {
-                json.encodeToString(
-                    SessionCredentialPatch(
-                        auth_hash = authHash,
-                        encrypted_session_blob = encryptedBlob,
-                        iv_vector = ivVector,
-                        encryption_salt = encryptionSalt
-                    )
-                )
+    internal fun updateSessionCredentialsWith(
+        username: String,
+        authHash: String,
+        encryptedBlob: String,
+        ivVector: String,
+        primaryChannelId: Long?,
+        encryptionSalt: String? = null,
+        expectedCurrentAuthHash: String? = null,
+        verifiedTelegramUserId: Long? = null,
+        executePatch: (endpoint: String, payload: String) -> PatchOutcome
+    ): Boolean {
+        val cleanUser = normalizeUsername(username)
+        if (cleanUser.isBlank() || authHash.isBlank()) return false
+        val validExpectedHash = expectedCurrentAuthHash?.takeIf { it.isNotBlank() }
+        val validTelegramId = verifiedTelegramUserId?.takeIf { it > 0L }
+        // Fail closed: require at least one ownership proof filter.
+        if (validExpectedHash == null && validTelegramId == null) return false
+
+        val encodedUsername = URLEncoder.encode(cleanUser, "UTF-8")
+        val updatePayload = encodeSessionCredentialPatch(
+            authHash = authHash,
+            encryptedBlob = encryptedBlob,
+            ivVector = ivVector,
+            primaryChannelId = primaryChannelId,
+            encryptionSalt = encryptionSalt
+        )
+        val filter = buildString {
+            append("/kunjo_users?username=eq.")
+            append(encodedUsername)
+            if (validExpectedHash != null) {
+                append("&auth_hash=eq.")
+                append(URLEncoder.encode(validExpectedHash, "UTF-8"))
             }
-
-            conn.outputStream.bufferedWriter().use { it.write(updatePayload) }
-            val code = conn.responseCode
-            if (code in 200..204) {
-                val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                resp.trim().startsWith("[") && resp.trim() != "[]"
+            if (validTelegramId != null) {
+                append("&telegram_user_id=eq.")
+                append(validTelegramId)
+            }
+        }
+        return when (executePatch(filter, updatePayload)) {
+            PatchOutcome.Updated -> true
+            PatchOutcome.MissingColumn -> if (validTelegramId != null) {
+                val legacyFilter = buildString {
+                    append("/kunjo_users?username=eq.")
+                    append(encodedUsername)
+                    if (validExpectedHash != null) {
+                        append("&auth_hash=eq.")
+                        append(URLEncoder.encode(validExpectedHash, "UTF-8"))
+                    }
+                    append("&ip_address=like.")
+                    append(URLEncoder.encode("tg:$validTelegramId:*", "UTF-8"))
+                }
+                executePatch(legacyFilter, updatePayload) == PatchOutcome.Updated
             } else {
                 false
             }
+            PatchOutcome.RejectedOrNotFound,
+            PatchOutcome.Failed -> false
+        }
+    }
+
+    suspend fun updateUsername(
+        oldUsername: String,
+        newUsername: String,
+        authHash: String? = null,
+        telegramUserId: Long? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext false
+        val cleanOld = normalizeUsername(oldUsername)
+        val cleanNew = normalizeUsername(newUsername)
+        if (cleanOld.isBlank() || cleanNew.isBlank()) return@withContext false
+        val validAuthHash = authHash?.takeIf { it.isNotBlank() }
+        val validTelegramId = telegramUserId?.takeIf { it > 0L }
+        // Require at least one ownership proof; never fall back to an unauthenticated direct PATCH.
+        if (validAuthHash == null && validTelegramId == null) return@withContext false
+        var conn: HttpURLConnection? = null
+        try {
+            conn = openConnection("/rpc/update_kunjo_username", "POST")
+            conn.doOutput = true
+            val rpcPayload = json.encodeToString(
+                UpdateUsernameRpcRequest(
+                    p_old_username = cleanOld,
+                    p_new_username = cleanNew,
+                    p_auth_hash = validAuthHash,
+                    p_telegram_user_id = validTelegramId
+                )
+            )
+            conn.outputStream.bufferedWriter().use { it.write(rpcPayload) }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val resp = conn.inputStream.bufferedReader().use { it.readText() }.trim()
+                return@withContext resp == "true"
+            }
+            false
         } catch (_: Throwable) {
             false
         } finally {
@@ -290,27 +559,21 @@ object SupabaseRestClient {
         }
     }
 
-    suspend fun updateUsername(oldUsername: String, newUsername: String): Boolean = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext false
+    private fun fetchExactCount(endpoint: String): Int? {
         var conn: HttpURLConnection? = null
-        try {
-            val encodedOld = URLEncoder.encode(oldUsername.trim().lowercase(), "UTF-8")
-            val cleanNew = newUsername.trim().lowercase().removePrefix("@")
-            conn = openConnection("/kunjo_users?username=eq.$encodedOld", "PATCH")
-            conn.setRequestProperty("Prefer", "return=representation")
-            conn.doOutput = true
-
-            val payload = json.encodeToString(UsernamePatch(cleanNew))
-            conn.outputStream.bufferedWriter().use { it.write(payload) }
+        return try {
+            conn = openConnection(endpoint, "GET")
+            conn.setRequestProperty("Prefer", "count=exact")
+            conn.setRequestProperty("Range", "0-0")
             val code = conn.responseCode
-            if (code in 200..204) {
-                val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                resp.trim().startsWith("[") && resp.trim() != "[]"
+            if (code in 200..299 || code == 206 || code == 416) {
+                val range = conn.getHeaderField("Content-Range")
+                range?.substringAfter('/')?.toIntOrNull()
             } else {
-                false
+                null
             }
         } catch (_: Throwable) {
-            false
+            null
         } finally {
             conn?.disconnect()
         }
@@ -318,33 +581,16 @@ object SupabaseRestClient {
 
     suspend fun fetchUserCounts(): UserCountSummary = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext UserCountSummary(isUnavailable = true)
-        var conn: HttpURLConnection? = null
-        try {
-            conn = openConnection("/kunjo_users?select=account_type", "GET")
-            if (conn.responseCode == 200) {
-                val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-                val root = json.parseToJsonElement(responseText).jsonArray
-                var mainCount = 0
-                var subCount = 0
-                for (item in root) {
-                    val obj = item.jsonObject
-                    val type = obj["account_type"]?.jsonPrimitive?.contentOrNull ?: "MAIN"
-                    if (type.equals("SUB", ignoreCase = true)) subCount++ else mainCount++
-                }
-                val total = mainCount + subCount
-                return@withContext UserCountSummary(
-                    totalUsers = total,
-                    mainUsers = mainCount,
-                    subUsers = subCount,
-                    isUnavailable = false
-                )
-            }
-        } catch (_: Throwable) {
-            // Fall through to unavailable state without reporting fabricated counts
-        } finally {
-            conn?.disconnect()
-        }
-        UserCountSummary(totalUsers = 0, mainUsers = 0, subUsers = 0, isUnavailable = true)
+        val total = fetchExactCount("/kunjo_users?select=id")
+            ?: return@withContext UserCountSummary(isUnavailable = true)
+        val main = fetchExactCount("/kunjo_users?select=id&account_type=eq.MAIN") ?: 0
+        val sub = fetchExactCount("/kunjo_users?select=id&account_type=eq.SUB") ?: (total - main).coerceAtLeast(0)
+        UserCountSummary(
+            totalUsers = total,
+            mainUsers = main,
+            subUsers = sub,
+            isUnavailable = false
+        )
     }
 
     suspend fun fetchTopCountries(limit: Int = 5): List<CountryCount> = withContext(Dispatchers.IO) {
@@ -415,124 +661,36 @@ object SupabaseRestClient {
         return uid to uname
     }
 
-    internal fun parseDewangramSearchJson(responseText: String): List<DewanGramUserSearchResult> {
-        val trimmed = responseText.trim()
-        if (trimmed.isBlank()) return emptyList()
-        val array = if (trimmed.startsWith("[")) {
-            json.decodeFromString<List<DewanGramSearchDto>>(trimmed)
-        } else {
-            listOf(json.decodeFromString<DewanGramSearchDto>(trimmed))
-        }
-        return array.mapNotNull { dto ->
-            val handle = dto.dewangram_username?.takeIf { it.isNotBlank() }
-                ?: dto.username?.takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
-            val rowId = dto.id?.takeIf { it.isNotBlank() } ?: handle
-            val (markerId, markerTgUsername) = decodeTelegramLinkMarker(dto.ip_address)
-            val resolvedTgId = dto.telegram_user_id?.takeIf { it > 0L } ?: markerId
-            val resolvedTgUsername = dto.telegram_username?.trim()?.removePrefix("@")?.takeIf { it.isNotEmpty() }
-                ?: markerTgUsername
-            DewanGramUserSearchResult(
-                id = rowId,
-                dewangramUsername = handle,
-                telegramUserId = resolvedTgId,
-                telegramUsername = resolvedTgUsername
-            )
-        }
-    }
-
-    private fun patchRepresentation(endpoint: String, payload: String): Boolean {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = openConnection(endpoint, "PATCH")
-            conn.setRequestProperty("Prefer", "return=representation")
-            conn.doOutput = true
-            conn.outputStream.bufferedWriter().use { it.write(payload) }
-            if (conn.responseCode !in 200..299) return false
-            val trimmed = conn.inputStream.bufferedReader().use { it.readText() }.trim()
-            trimmed.startsWith("[") && trimmed != "[]"
-        } catch (_: Throwable) {
-            false
-        } finally {
-            conn?.disconnect()
-        }
-    }
-
-    /**
-     * Find a user by their DewanGram username (with fallback to primary Kunjo username column).
-     * Returns the user's KunjoUserDto if found, null otherwise.
-     */
-    suspend fun getUserByDewangramUsername(dewangramUsername: String): KunjoUserDto? = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext null
-        val encoded = URLEncoder.encode(dewangramUsername.trim().lowercase().removePrefix("@"), "UTF-8")
-        val endpoints = listOf(
-            "/kunjo_users?dewangram_username=eq.$encoded&select=*",
-            "/kunjo_users?username=eq.$encoded&select=*"
-        )
-        for (endpoint in endpoints) {
-            var conn: HttpURLConnection? = null
-            try {
-                conn = openConnection(endpoint, "GET")
-                if (conn.responseCode == 200) {
-                    val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-                    val found = json.decodeFromString<List<KunjoUserDto>>(responseText).firstOrNull()
-                    if (found != null) {
-                        val (markerId, _) = decodeTelegramLinkMarker(found.ip_address)
-                        return@withContext if (found.telegram_user_id == null && markerId > 0L) {
-                            found.copy(telegram_user_id = markerId)
-                        } else {
-                            found
-                        }
-                    }
-                    return@withContext null
-                }
-            } catch (_: Throwable) {
-                // try fallback query
-            } finally {
-                conn?.disconnect()
+    internal fun classifyPatchResponse(code: Int, body: String): PatchOutcome = when {
+        code in 200..299 -> {
+            val trimmed = body.trim()
+            if (trimmed.startsWith("[") && trimmed != "[]") {
+                PatchOutcome.Updated
+            } else {
+                PatchOutcome.RejectedOrNotFound
             }
         }
-        null
+        code == 400 && (
+            body.contains("telegram_user_id", ignoreCase = true) ||
+                body.contains("telegram_linked_at", ignoreCase = true)
+            ) -> PatchOutcome.MissingColumn
+        else -> PatchOutcome.Failed
     }
 
-    /**
-     * Search DewanGram users by username/dewangram_username substring for user discovery.
-     * Falls back to `username` + `ip_address` marker when extended DewanGram columns are absent.
-     */
-    suspend fun searchDewangramUsers(query: String): List<DewanGramUserSearchResult> = withContext(Dispatchers.IO) {
-        val cleanQuery = query.trim().lowercase().removePrefix("@")
-        if (!isConfigured || cleanQuery.length < 2) return@withContext emptyList()
-        // Sanitize: escape SQL wildcards _ and % which would match unintended results.
-        // URLEncoder only encodes URL special chars, not SQL wildcards.
-        val sanitized = cleanQuery
-            .replace("_", "\\_")
-            .replace("%", "\\%")
-        if (sanitized.isBlank()) return@withContext emptyList()
-        val encoded = URLEncoder.encode(sanitized, "UTF-8")
-        val endpoints = listOf(
-            "/kunjo_users?or=(dewangram_username.ilike.*$encoded*,username.ilike.*$encoded*)&select=id,username,dewangram_username,telegram_user_id,ip_address",
-            "/kunjo_users?username=ilike.*$encoded*&select=id,username,ip_address"
+    private fun patchOutcome(endpoint: String, payload: String): PatchOutcome = try {
+        val (code, body) = executeHttpPatch(
+            url = "$BASE_URL$endpoint",
+            headers = patchHeaders(preferRepresentation = true),
+            body = payload
         )
-        for (endpoint in endpoints) {
-            var conn: HttpURLConnection? = null
-            try {
-                conn = openConnection(endpoint, "GET")
-                if (conn.responseCode == 200) {
-                    val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-                    return@withContext parseDewangramSearchJson(responseText)
-                }
-            } catch (_: Throwable) {
-                // try fallback query
-            } finally {
-                conn?.disconnect()
-            }
-        }
-        emptyList()
+        classifyPatchResponse(code, body)
+    } catch (_: Throwable) {
+        PatchOutcome.Failed
     }
 
     /**
      * Link a Telegram user ID (and optional Telegram username) to an existing Kunjo user.
-     * Falls back to storing a `tg:<id>:<username>` marker in `ip_address` when the dedicated
+     * Falls back to storing a `tg:<id>:<username>` marker in `ip_address` only when the dedicated
      * `telegram_user_id` column is not present on the live table.
      */
     suspend fun linkTelegramUserId(
@@ -540,11 +698,30 @@ object SupabaseRestClient {
         telegramUserId: Long,
         telegramUsername: String? = null
     ): Boolean = withContext(Dispatchers.IO) {
-        if (!isConfigured || telegramUserId <= 0L) return@withContext false
-        val cleanUser = kunjoUsername.trim().lowercase().removePrefix("@")
-        if (cleanUser.isBlank()) return@withContext false
+        if (!isConfigured) return@withContext false
+        linkTelegramUserIdWith(
+            kunjoUsername = kunjoUsername,
+            telegramUserId = telegramUserId,
+            telegramUsername = telegramUsername,
+            executePatch = ::patchOutcome
+        )
+    }
+
+    internal fun linkTelegramUserIdWith(
+        kunjoUsername: String,
+        telegramUserId: Long,
+        telegramUsername: String? = null,
+        executePatch: (endpoint: String, payload: String) -> PatchOutcome
+    ): Boolean {
+        if (telegramUserId <= 0L) return false
+        val cleanUser = normalizeUsername(kunjoUsername)
+        if (cleanUser.isBlank()) return false
         val encoded = URLEncoder.encode(cleanUser, "UTF-8")
-        val endpoint = "/kunjo_users?username=eq.$encoded"
+        // Only link unowned rows or rows already linked to this exact Telegram user ID.
+        val guardedEndpoint =
+            "/kunjo_users?username=eq.$encoded&or=(telegram_user_id.is.null,telegram_user_id.eq.$telegramUserId)"
+        val legacyEndpoint =
+            "/kunjo_users?username=eq.$encoded&or=(ip_address.is.null,ip_address.not.like.${URLEncoder.encode("tg:*", "UTF-8")},ip_address.like.${URLEncoder.encode("tg:$telegramUserId:*", "UTF-8")})"
 
         val primaryPayload = json.encodeToString(
             TelegramLinkPatch(
@@ -556,40 +733,16 @@ object SupabaseRestClient {
             IpAddressTelegramLinkPatch(ip_address = encodeTelegramLinkMarker(telegramUserId, telegramUsername))
         )
 
-        val primaryOk = patchRepresentation(endpoint, primaryPayload)
-        if (primaryOk) {
-            if (!telegramUsername.isNullOrBlank()) {
-                patchRepresentation(endpoint, ipPayload)
+        return when (executePatch(guardedEndpoint, primaryPayload)) {
+            PatchOutcome.Updated -> {
+                if (!telegramUsername.isNullOrBlank()) {
+                    executePatch(guardedEndpoint, ipPayload)
+                }
+                true
             }
-            return@withContext true
-        }
-        patchRepresentation(endpoint, ipPayload)
-    }
-
-    /**
-     * Register or update a DewanGram username for a Kunjo user.
-     * Returns true only if the username was set/updated successfully.
-     */
-    suspend fun setDewangramUsername(kunjoUsername: String, dewangramUsername: String): Boolean = withContext(Dispatchers.IO) {
-        if (!isConfigured) return@withContext false
-        var conn: HttpURLConnection? = null
-        try {
-            val encoded = URLEncoder.encode(kunjoUsername.trim().lowercase(), "UTF-8")
-            conn = openConnection("/kunjo_users?username=eq.$encoded", "PATCH")
-            conn.setRequestProperty("Prefer", "return=representation")
-            conn.doOutput = true
-            val payload = json.encodeToString(DewangramUsernamePatch(dewangram_username = dewangramUsername.trim().lowercase()))
-            conn.outputStream.bufferedWriter().use { it.write(payload) }
-            val code = conn.responseCode
-            if (code !in 200..299) return@withContext false
-            // Verify at least one row was actually updated
-            val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-            val trimmed = responseText.trim()
-            trimmed.startsWith("[") && trimmed != "[]"
-        } catch (_: Throwable) {
-            false
-        } finally {
-            conn?.disconnect()
+            PatchOutcome.MissingColumn -> executePatch(legacyEndpoint, ipPayload) == PatchOutcome.Updated
+            PatchOutcome.RejectedOrNotFound,
+            PatchOutcome.Failed -> false
         }
     }
 
@@ -598,18 +751,19 @@ object SupabaseRestClient {
      */
     suspend fun updateLastSeen(kunjoUsername: String): Boolean = withContext(Dispatchers.IO) {
         if (!isConfigured) return@withContext false
-        var conn: HttpURLConnection? = null
+        val cleanUser = normalizeUsername(kunjoUsername)
+        if (cleanUser.isBlank()) return@withContext false
         try {
-            val encoded = URLEncoder.encode(kunjoUsername.trim().lowercase(), "UTF-8")
-            conn = openConnection("/kunjo_users?username=eq.$encoded", "PATCH")
-            conn.doOutput = true
+            val encoded = URLEncoder.encode(cleanUser, "UTF-8")
             val payload = json.encodeToString(LastSeenPatch(last_seen_at = System.currentTimeMillis()))
-            conn.outputStream.bufferedWriter().use { it.write(payload) }
-            conn.responseCode in 200..299
+            val (code, _) = executeHttpPatch(
+                url = "$BASE_URL/kunjo_users?username=eq.$encoded",
+                headers = patchHeaders(preferRepresentation = false),
+                body = payload
+            )
+            code in 200..299
         } catch (_: Throwable) {
             false
-        } finally {
-            conn?.disconnect()
         }
     }
 }

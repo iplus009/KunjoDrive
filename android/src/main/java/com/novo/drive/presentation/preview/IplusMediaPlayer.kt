@@ -30,14 +30,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MusicNote
@@ -45,9 +52,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,7 +62,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -70,7 +74,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -101,11 +104,17 @@ import coil3.compose.AsyncImage
 import com.novo.drive.core.media.PipController
 import com.novo.drive.core.media.TelegramDataSourceFactory
 import com.novo.drive.core.media.ThumbnailModel
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.theme.IplusTheme
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_retry
 import com.novo.drive.resources.player_codec_unsupported
+import com.novo.drive.resources.player_fast_forward_2x
 import com.novo.drive.resources.player_playback_failed
+import com.novo.drive.resources.player_screenshot_failed
+import com.novo.drive.resources.player_screenshot_saved
+import com.novo.drive.resources.player_tap_to_unlock
 import com.novo.drive.resources.player_unlock_controls
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
@@ -140,14 +149,17 @@ fun IplusMediaPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val activePage by rememberUpdatedState(isActivePage)
+    val latestContent by rememberUpdatedState(content)
     val notifyControls by rememberUpdatedState(onControlsVisibilityChanged)
     val audioLanguage by rememberUpdatedState(preferredAudioLanguage)
     val subtitleLanguage by rememberUpdatedState(preferredSubtitleLanguage)
 
-    val holder = remember(content) { mutableStateOf<ExoPlayer?>(null) }
+    val holder = remember(fileId) { mutableStateOf<ExoPlayer?>(null) }
     val player = holder.value
-    val failedDecoders = remember(content) { mutableSetOf<String>() }
+    val failedDecoders = remember(fileId) { mutableSetOf<String>() }
+    val seekAccumulator = remember(fileId) { RapidTapSeekAccumulator() }
 
     LaunchedEffect(holder, isActivePage) {
         if (!isActivePage || holder.value != null) return@LaunchedEffect
@@ -174,39 +186,19 @@ fun IplusMediaPlayer(
                     .setPreferredTextLanguage(subtitleLanguage.ifEmpty { null })
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitleLanguage.isEmpty())
                     .build()
-                when (content) {
-                    is PreviewContent.LocalMedia -> {
-                        val mediaUri = if (content.path.startsWith("content://")) {
-                            Uri.parse(content.path)
-                        } else {
-                            Uri.fromFile(File(content.path))
-                        }
-                        setMediaItem(MediaItem.fromUri(mediaUri))
-                    }
-
-                    is PreviewContent.StreamedMedia -> {
-                        val factory = if (content.parts.isNotEmpty()) {
-                            dataSourceFactory.createParted(
-                                parts = content.parts,
-                                encrypted = content.encrypted
-                            )
-                        } else {
-                            dataSourceFactory.create(content.remoteFileId)
-                        }
-                        val source = ProgressiveMediaSource.Factory(factory)
-                            .createMediaSource(MediaItem.fromUri("telegram://stream"))
-                        setMediaSource(source)
-                    }
-
-                    else -> Unit
-                }
+                applyMediaContent(this, latestContent, dataSourceFactory)
                 prepare()
                 playWhenReady = true
             }
     }
 
     DisposableEffect(holder) {
-        onDispose { holder.value?.release() }
+        onDispose {
+            // Save resume position BEFORE releasing ExoPlayer so currentPosition/duration remain valid.
+            saveResumePosition(context, fileId, holder.value)
+            holder.value?.release()
+            holder.value = null
+        }
     }
 
     DisposableEffect(player, isActivePage) {
@@ -233,8 +225,9 @@ fun IplusMediaPlayer(
     }
 
     var interactionTick by remember { mutableIntStateOf(0) }
-    var locked by remember(content) { mutableStateOf(false) }
-    var lockHintVisible by remember(content) { mutableStateOf(false) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    var locked by remember(fileId) { mutableStateOf(false) }
+    var lockHintVisible by remember(fileId) { mutableStateOf(false) }
     val visibleControls by rememberUpdatedState(controlsVisible)
     var resizeMode by remember { mutableStateOf(IplusPlayerResizeMode.FIT) }
     var playing by remember(player) { mutableStateOf(player?.isPlaying == true) }
@@ -245,13 +238,11 @@ fun IplusMediaPlayer(
     var decoderFailed by remember(player) { mutableStateOf(false) }
     var playbackFailed by remember(player) { mutableStateOf(false) }
     var currentAudioSessionId by remember(player) { mutableIntStateOf(player?.audioSessionId ?: 0) }
-    var currentBoostMb by remember { mutableIntStateOf(0) }
+    var currentBoostMb by remember(fileId) { mutableIntStateOf(0) }
     var hasResumed by remember(fileId) { mutableStateOf(false) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var screenshotNotice by remember { mutableStateOf<String?>(null) }
     var preHoldSpeed by remember(player) { mutableFloatStateOf(1f) }
-    var pendingSeekTargetMs by remember(player) { mutableStateOf<Long?>(null) }
-    var lastSeekTapTime by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(screenshotNotice) {
         if (screenshotNotice != null) {
@@ -323,32 +314,14 @@ fun IplusMediaPlayer(
 
     LaunchedEffect(playing, player, fileId) {
         if (!playing || player == null || fileId.isBlank()) return@LaunchedEffect
-        val sp = context.getSharedPreferences("video_resume_prefs", Context.MODE_PRIVATE)
         while (isActive) {
             delay(5000.milliseconds)
-            val pos = player.currentPosition
-            val dur = player.duration
-            if (dur > 0L && pos > 0L) {
-                sp.edit().putLong("pos_$fileId", pos).apply()
-            }
+            saveResumePosition(context, fileId, player)
         }
     }
 
-    DisposableEffect(player, fileId) {
-        onDispose {
-            if (player != null && fileId.isNotBlank()) {
-                val pos = player.currentPosition
-                val dur = player.duration
-                if (dur > 0L && pos > 0L) {
-                    val sp = context.getSharedPreferences("video_resume_prefs", Context.MODE_PRIVATE)
-                    sp.edit().putLong("pos_$fileId", pos).apply()
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(controlsVisible, playing, interactionTick, activePage, audioOnly) {
-        if (!controlsVisible || !playing || !activePage || audioOnly) return@LaunchedEffect
+    LaunchedEffect(controlsVisible, playing, interactionTick, activePage, audioOnly, sheetOpen) {
+        if (!controlsVisible || !playing || !activePage || audioOnly || sheetOpen) return@LaunchedEffect
         delay(CONTROLLER_TIMEOUT_MS.milliseconds)
         notifyControls(false)
     }
@@ -363,17 +336,22 @@ fun IplusMediaPlayer(
         lockHintVisible = false
     }
 
+    val pipHost: Any = activity ?: DEFAULT_PIP_HOST
     val pipController = koinInject<PipController>()
-    val inPipMode by pipController.inPipMode.collectAsStateWithLifecycle()
-    val pipAvailable by pipController.available.collectAsStateWithLifecycle()
+    val inPipMode by pipController.inPipModeFor(pipHost).collectAsStateWithLifecycle()
+    val pipAvailable by pipController.availableFor(pipHost).collectAsStateWithLifecycle()
 
     val pipOwner = remember { Any() }
-    DisposableEffect(pipController, pipOwner, videoRatio, activePage, audioOnly) {
-        pipController.offerVideo(pipOwner, videoRatio.takeIf { activePage && !audioOnly })
-        onDispose { pipController.offerVideo(pipOwner, null) }
+    DisposableEffect(pipController, pipHost, pipOwner, videoRatio, activePage, audioOnly, playing) {
+        pipController.offerVideo(
+            host = pipHost,
+            owner = pipOwner,
+            ratio = videoRatio.takeIf { activePage && !audioOnly },
+            isPlaying = playing
+        )
+        onDispose { pipController.offerVideo(pipHost, pipOwner, null, isPlaying = false) }
     }
 
-    val activity = LocalActivity.current
     DisposableEffect(activity, playing, activePage, audioOnly) {
         val window = activity?.window
         val holding = playing && activePage && !audioOnly
@@ -405,12 +383,8 @@ fun IplusMediaPlayer(
         }
     }
 
-    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < LIGHT_LUMINANCE
-    val stageColor = when {
-        audioOnly -> ComposeColor.Transparent
-        darkTheme -> ComposeColor.Black
-        else -> MaterialTheme.colorScheme.surfaceContainerLowest
-    }
+    // Cinema Video Stage is always pure #000000 in all themes; audio fallback stays transparent.
+    val stageColor = if (audioOnly) ComposeColor.Transparent else ComposeColor.Black
 
     Box(
         modifier = modifier
@@ -497,10 +471,13 @@ fun IplusMediaPlayer(
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (playbackFailed && player != null) {
+                if ((decoderFailed || playbackFailed) && player != null) {
                     Button(
                         onClick = {
+                            decoderFailed = false
                             playbackFailed = false
+                            failedDecoders.clear()
+                            applyMediaContent(player, latestContent, dataSourceFactory)
                             player.prepare()
                             player.play()
                         },
@@ -522,20 +499,15 @@ fun IplusMediaPlayer(
                     }
                 },
                 onDoubleTapSeek = { isForward ->
-                    val now = System.currentTimeMillis()
-                    player?.let { p ->
-                        val base = if (now - lastSeekTapTime < 900L && pendingSeekTargetMs != null) {
-                            pendingSeekTargetMs!!
-                        } else {
-                            p.currentPosition
-                        }
-                        val dur = p.duration.takeIf { it > 0L }
-                        val raw = if (isForward) base + 10_000L else (base - 10_000L).coerceAtLeast(0L)
-                        val target = if (dur != null) raw.coerceIn(0L, dur) else raw
-                        pendingSeekTargetMs = target
-                        lastSeekTapTime = now
-                        p.seekTo(target)
-                    }
+                    val p = player ?: return@IplusPlayerGestureArea 10
+                    val decision = seekAccumulator.step(
+                        currentPositionMs = p.currentPosition,
+                        durationMs = p.duration,
+                        isForward = isForward,
+                        nowMs = System.currentTimeMillis()
+                    )
+                    p.seekTo(decision.targetMs)
+                    decision.cumulativeSeconds
                 },
                 onHoldSpeed = { fast ->
                     isFastForwarding = fast
@@ -552,6 +524,13 @@ fun IplusMediaPlayer(
                     currentBoostMb = boostMb
                     runCatching {
                         loudnessEnhancer?.setTargetGain(boostMb)
+                    }
+                },
+                onUnmutePlayer = {
+                    player?.let { p ->
+                        if (p.volume == 0f) {
+                            p.volume = 1f
+                        }
                     }
                 },
                 currentBoostMb = currentBoostMb,
@@ -571,18 +550,20 @@ fun IplusMediaPlayer(
                 .padding(top = 24.dp)
         ) {
             Surface(
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = CraftShapes.Pill,
                 color = ComposeColor.Black.copy(alpha = 0.85f),
-                contentColor = ComposeColor(0xFF00E5FF)
+                contentColor = IplusTheme.palette.accentPrimary
             ) {
                 Text(
-                    text = if (com.novo.drive.presentation.common.isBengaliUi()) "2X ▶▶ ফাস্ট-ফরোয়ার্ড" else "2X ▶▶ Fast-Forward",
+                    text = stringResource(Res.string.player_fast_forward_2x),
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.titleMedium
                 )
             }
         }
+        val frameSavedMsg = stringResource(Res.string.player_screenshot_saved)
+        val frameFailedMsg = stringResource(Res.string.player_screenshot_failed)
         if (player != null) {
             IplusPlayerControls(
                 player = player,
@@ -595,16 +576,15 @@ fun IplusMediaPlayer(
                 resizeMode = resizeMode,
                 onCycleResizeMode = { resizeMode = resizeMode.next() },
                 onInteraction = { interactionTick++ },
+                isActivePage = activePage,
+                onSheetOpenChange = { sheetOpen = it },
+                seekAccumulator = seekAccumulator,
                 onEnterPip = activity
                     ?.takeIf { pipAvailable }
-                    ?.let { host -> { pipController.enter(host) } },
+                    ?.let { host -> { pipController.enter(host, auto = false) } },
                 onScreenshot = {
                     captureVideoFrame(playerViewRef, context) { success ->
-                        screenshotNotice = if (success) {
-                            com.novo.drive.core.common.bi("📸 Frame captured! Saved to Gallery", "📸 ফ্রেম ক্যাপচার সফল! গ্যালারিতে সেভ হয়েছে")
-                        } else {
-                            com.novo.drive.core.common.bi("⚠️ Could not capture screenshot", "⚠️ স্ক্রিনশট নেওয়া যায়নি")
-                        }
+                        screenshotNotice = if (success) frameSavedMsg else frameFailedMsg
                     }
                 },
                 onLock = {
@@ -626,21 +606,38 @@ fun IplusMediaPlayer(
                     .navigationBarsPadding()
                     .padding(start = 24.dp)
             ) {
-                FilledIconButton(
+                Surface(
                     onClick = {
                         locked = false
                         lockHintVisible = false
                         notifyControls(true)
                     },
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = ComposeColor.Black.copy(alpha = LOCK_ALPHA),
-                        contentColor = ComposeColor.White
+                    shape = CraftShapes.Pill,
+                    color = ComposeColor.Black.copy(alpha = LOCK_ALPHA),
+                    contentColor = ComposeColor.White,
+                    border = androidx.compose.foundation.BorderStroke(
+                        CraftSizes.Hairline,
+                        ComposeColor.White.copy(alpha = 0.24f)
                     )
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.LockOpen,
-                        contentDescription = stringResource(Res.string.player_unlock_controls)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LockOpen,
+                            contentDescription = stringResource(Res.string.player_unlock_controls),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(Res.string.player_tap_to_unlock),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -654,22 +651,18 @@ fun IplusMediaPlayer(
                 .padding(top = 28.dp)
         ) {
             screenshotNotice?.let { notice ->
-                val pillShape = RoundedCornerShape(20.dp)
+                val accent = IplusTheme.palette.accentPrimary
+                val pillShape = CraftShapes.Pill
                 Box(
                     modifier = Modifier
                         .clip(pillShape)
-                        .liquidGlassBackground(
-                            shape = pillShape,
-                            tintAlpha = 0.90f,
-                            borderAlpha = 0.60f,
-                            borderWidth = 1.dp
-                        )
-                        .border(1.dp, ComposeColor(0xFF00E5FF).copy(alpha = 0.5f), pillShape)
+                        .background(ComposeColor.Black.copy(alpha = 0.85f))
+                        .border(CraftSizes.Hairline, accent.copy(alpha = 0.5f), pillShape)
                         .padding(horizontal = 24.dp, vertical = 12.dp)
                 ) {
                     Text(
                         text = notice,
-                        color = ComposeColor(0xFF00E5FF),
+                        color = accent,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -717,113 +710,176 @@ private fun AudioStage(player: Player, fallbackTitle: String, modifier: Modifier
         label = "audioVinylRotation"
     )
 
-    Column(
-        modifier = modifier.padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        Box(
+        val compact = maxHeight < 560.dp
+        val artBoxSize = if (compact) 172.dp else 248.dp
+        val vinylSize = if (compact) 156.dp else 230.dp
+        val centerSize = if (compact) 60.dp else 84.dp
+
+        Column(
             modifier = Modifier
-                .size(270.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(ComposeColor(0xFF141824)),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 24.dp, end = 24.dp, top = 72.dp, bottom = 180.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(250.dp)
-                    .clip(CircleShape)
-                    .background(ComposeColor(0xFF0C0E14))
-                    .rotate(if (isPlaying) rotation else 0f),
+                    .size(artBoxSize)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(ComposeColor(0xFF141824)),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    drawCircle(color = ComposeColor(0xFF1E232E), radius = size.minDimension / 2.2f)
-                    drawCircle(color = ComposeColor(0xFF161B24), radius = size.minDimension / 2.6f)
-                    drawCircle(color = ComposeColor(0xFF222836), radius = size.minDimension / 3.2f)
-                    drawCircle(color = ComposeColor(0xFF141820), radius = size.minDimension / 4.0f)
-                    drawCircle(color = ComposeColor(0xFF1F2432), radius = size.minDimension / 5.2f)
-
-                    val sheenBrush = Brush.sweepGradient(
-                        listOf(
-                            ComposeColor.White.copy(alpha = 0.08f),
-                            ComposeColor.Transparent,
-                            ComposeColor.White.copy(alpha = 0.08f),
-                            ComposeColor.Transparent,
-                            ComposeColor.White.copy(alpha = 0.08f)
-                        ),
-                        center = center
-                    )
-                    drawCircle(brush = sheenBrush, radius = size.minDimension / 2.2f)
-                }
-
                 Box(
                     modifier = Modifier
-                        .size(88.dp)
+                        .size(vinylSize)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(ComposeColor(0xFF0C0E14))
+                        .rotate(if (isPlaying) rotation else 0f),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (artwork != null) {
-                        Image(
-                            bitmap = artwork,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        drawCircle(color = ComposeColor(0xFF1E232E), radius = size.minDimension / 2.2f)
+                        drawCircle(color = ComposeColor(0xFF161B24), radius = size.minDimension / 2.6f)
+                        drawCircle(color = ComposeColor(0xFF222836), radius = size.minDimension / 3.2f)
+                        drawCircle(color = ComposeColor(0xFF141820), radius = size.minDimension / 4.0f)
+                        drawCircle(color = ComposeColor(0xFF1F2432), radius = size.minDimension / 5.2f)
+
+                        val sheenBrush = Brush.sweepGradient(
+                            listOf(
+                                ComposeColor.White.copy(alpha = 0.08f),
+                                ComposeColor.Transparent,
+                                ComposeColor.White.copy(alpha = 0.08f),
+                                ComposeColor.Transparent,
+                                ComposeColor.White.copy(alpha = 0.08f)
+                            ),
+                            center = center
                         )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.MusicNote,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(40.dp)
-                        )
+                        drawCircle(brush = sheenBrush, radius = size.minDimension / 2.2f)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(centerSize)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (artwork != null) {
+                            Image(
+                                bitmap = artwork,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(if (compact) 28.dp else 38.dp)
+                            )
+                        }
                     }
                 }
             }
+
+            Text(
+                text = metadata.title?.toString() ?: fallbackTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = if (compact) 16.dp else 24.dp)
+            )
+            metadata.artist?.toString()?.let { artist ->
+                Text(
+                    text = artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            metadata.albumTitle?.toString()?.let { album ->
+                Text(
+                    text = album,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+private fun applyMediaContent(
+    player: ExoPlayer,
+    content: PreviewContent,
+    dataSourceFactory: TelegramDataSourceFactory
+) {
+    when (content) {
+        is PreviewContent.LocalMedia -> {
+            val mediaUri = if (content.path.startsWith("content://")) {
+                Uri.parse(content.path)
+            } else {
+                Uri.fromFile(File(content.path))
+            }
+            player.setMediaItem(MediaItem.fromUri(mediaUri))
         }
 
-        Text(
-            text = metadata.title?.toString() ?: fallbackTitle,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 28.dp)
-        )
-        metadata.artist?.toString()?.let { artist ->
-            Text(
-                text = artist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 6.dp)
-            )
+        is PreviewContent.StreamedMedia -> {
+            val factory = if (content.parts.isNotEmpty()) {
+                dataSourceFactory.createParted(
+                    parts = content.parts,
+                    encrypted = content.encrypted
+                )
+            } else {
+                dataSourceFactory.create(content.remoteFileId)
+            }
+            val source = ProgressiveMediaSource.Factory(factory)
+                .createMediaSource(MediaItem.fromUri("telegram://stream"))
+            player.setMediaSource(source)
         }
-        metadata.albumTitle?.toString()?.let { album ->
-            Text(
-                text = album,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp)
-            )
-        }
+
+        else -> Unit
+    }
+}
+
+private fun saveResumePosition(context: Context, fileId: String, player: ExoPlayer?) {
+    if (player == null || fileId.isBlank()) return
+    val pos = runCatching { player.currentPosition }.getOrDefault(0L)
+    val dur = runCatching { player.duration }.getOrDefault(0L)
+    if (dur <= 0L || pos <= 0L) return
+    val sp = context.getSharedPreferences("video_resume_prefs", Context.MODE_PRIVATE)
+    if (pos >= (dur * 0.95f).toLong()) {
+        sp.edit().remove("pos_$fileId").apply()
+    } else {
+        sp.edit().putLong("pos_$fileId", pos).apply()
     }
 }
 
 private fun VideoSize.toRational(): Rational? =
     if (width > 0 && height > 0) Rational(width, height) else null
 
+private val DEFAULT_PIP_HOST = Any()
 private const val CONTROLLER_TIMEOUT_MS = 3_000L
 private const val LOCK_ALPHA = 0.7f
-private const val LIGHT_LUMINANCE = 0.5f
 
 @OptIn(UnstableApi::class)
 private fun PlaybackException.failedDecoderName(): String? =

@@ -10,17 +10,24 @@ import kotlinx.coroutines.flow.first
 class AppLockManager(
     private val settingsRepository: SettingsRepository
 ) {
+    internal var monoTimeMs: () -> Long = { System.nanoTime() / 1_000_000L }
+    internal var wallTimeMs: () -> Long = { System.currentTimeMillis() }
 
-    private val _locked = MutableStateFlow(false)
+    // Start fail-closed until onAppStarted() verifies whether app lock is disabled.
+    private val _locked = MutableStateFlow(true)
     val locked: StateFlow<Boolean> = _locked.asStateFlow()
 
-    private var backgroundedAt: Long? = null
+    private var backgroundedAtMonoMs: Long? = null
+    private var backgroundedAtWallMs: Long? = null
     private var initialized = false
 
     suspend fun onAppStarted() {
         val prefs = settingsRepository.preferences.first()
         if (!prefs.appLockEnabled) {
+            initialized = true
             _locked.value = false
+            backgroundedAtMonoMs = null
+            backgroundedAtWallMs = null
             return
         }
         if (!initialized) {
@@ -28,21 +35,29 @@ class AppLockManager(
             _locked.value = true
             return
         }
-        val elapsedMinutes = backgroundedAt?.let {
-            (System.nanoTime() / 1_000_000 - it) / 60_000
+        val monoElapsed = backgroundedAtMonoMs?.let { (monoTimeMs() - it).coerceAtLeast(0L) }
+        val wallElapsed = backgroundedAtWallMs?.let { (wallTimeMs() - it).coerceAtLeast(0L) }
+        val elapsedMs = when {
+            monoElapsed != null && wallElapsed != null -> maxOf(monoElapsed, wallElapsed)
+            monoElapsed != null -> monoElapsed
+            wallElapsed != null -> wallElapsed
+            else -> null
         }
+        val elapsedMinutes = elapsedMs?.div(60_000L)
         if (elapsedMinutes != null && elapsedMinutes >= prefs.autoLockTimeoutMinutes) {
             _locked.value = true
         }
     }
 
     fun onAppStopped() {
-        backgroundedAt = System.nanoTime() / 1_000_000
+        backgroundedAtMonoMs = monoTimeMs()
+        backgroundedAtWallMs = wallTimeMs()
     }
 
     fun unlock() {
         _locked.value = false
-        backgroundedAt = null
+        backgroundedAtMonoMs = null
+        backgroundedAtWallMs = null
     }
 
     fun lockNow() {

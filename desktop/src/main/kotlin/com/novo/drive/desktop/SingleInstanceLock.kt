@@ -2,6 +2,7 @@ package com.novo.drive.desktop
 
 import java.io.File
 import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
 import java.nio.file.StandardOpenOption
 
 /**
@@ -11,6 +12,7 @@ import java.nio.file.StandardOpenOption
 class SingleInstanceLock(private val directory: File) {
 
     private var channel: FileChannel? = null
+    private var fileLock: FileLock? = null
 
     fun acquire(): Boolean = runCatching {
         directory.mkdirs()
@@ -24,10 +26,18 @@ class SingleInstanceLock(private val directory: File) {
             opened.close()
             false
         } else {
+            fileLock = lock
             channel = opened
             true
         }
-    }.getOrDefault(true)
+    }.getOrDefault(false)
+
+    fun release() {
+        runCatching { fileLock?.release() }
+        runCatching { channel?.close() }
+        fileLock = null
+        channel = null
+    }
 
     private companion object {
         const val LOCK_FILE = "app.lock"

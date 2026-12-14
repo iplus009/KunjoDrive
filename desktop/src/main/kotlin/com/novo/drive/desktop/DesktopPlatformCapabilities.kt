@@ -15,4 +15,8 @@ class DesktopPlatformCapabilities : PlatformCapabilities {
     override val supportsScreenCaptureBlocking: Boolean = false
 
     override val supportsDynamicColor: Boolean = false
+
+    override val supportsCameraQrScanner: Boolean = false
+
+    override val supportsHardwareEqualizer: Boolean = false
 }

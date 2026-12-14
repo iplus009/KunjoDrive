@@ -13,7 +13,8 @@ sealed interface Route {
     @Serializable
     data class Files(
         val folderId: String? = null,
-        val focusFileId: String? = null
+        val focusFileId: String? = null,
+        val secondVault: Boolean = false
     ) : Route
 
     @Serializable
@@ -101,15 +102,4 @@ sealed interface Route {
 
     @Serializable
     data object AdminDashboard : Route
-
-    @Serializable
-    data object DewanGram : Route
-
-    @Serializable
-    data class DewanChatDetail(
-        val chatId: Long,
-        val title: String,
-        val isGroup: Boolean = false,
-        val avatarUrl: String? = null
-    ) : Route
 }

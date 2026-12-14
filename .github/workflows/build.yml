@@ -27,8 +27,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -39,33 +37,19 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
-      - name: Unit tests
-        run: ./gradlew testDebugUnitTest
+      - name: Unit tests & androidTest compile
+        run: ./gradlew :android:testDebugUnitTest :android:compileDebugAndroidTestKotlin
 
       - name: Build FFmpeg audio decoder
         uses: ./.github/actions/build-ffmpeg-decoder
 
-      - name: Decode keystore
-        if: ${{ github.event_name != 'pull_request' }}
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
-          fi
-
       - name: Assemble debug APKs
-        env:
-          KEYSTORE_FILE: ${{ github.event_name != 'pull_request' && format('{0}/keystore.jks', runner.temp) || '' }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew :android:assembleDebug -PwithFfmpegDecoder -PsplitAbis=false
 
       - uses: actions/upload-artifact@v7
         with:
           name: KunjoDrive-android
-          path: android/build/outputs/apk/debug/*-universal-debug.apk
+          path: android/build/outputs/apk/debug/KunjoDrive-v*-universal-debug.apk
           if-no-files-found: error
 
   windows:
@@ -74,8 +58,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -86,8 +68,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
-      - name: Desktop tests
-        run: ./gradlew :desktop:test
+      - name: Shared, UI & Desktop tests
+        run: ./gradlew :shared:desktopTest :ui:desktopTest :desktop:test
 
       - name: Cache VLC natives
         uses: actions/cache@v6
@@ -110,8 +92,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -122,8 +102,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
-      - name: Desktop tests
-        run: ./gradlew :desktop:test
+      - name: Shared, UI & Desktop tests
+        run: ./gradlew :shared:desktopTest :ui:desktopTest :desktop:test
 
       - name: Package .deb
         run: ./gradlew :desktop:packageDebUser
@@ -145,8 +125,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -198,8 +176,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -210,8 +186,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
-      - name: Desktop tests
-        run: ./gradlew :desktop:test
+      - name: Shared, UI & Desktop tests
+        run: ./gradlew :shared:desktopTest :ui:desktopTest :desktop:test
 
       - name: Package .dmg
         run: ./gradlew :desktop:packageDmg

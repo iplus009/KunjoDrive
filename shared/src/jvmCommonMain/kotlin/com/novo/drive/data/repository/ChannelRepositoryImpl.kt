@@ -8,7 +8,10 @@ import com.novo.drive.core.telegram.TelegramClient
 import com.novo.drive.core.telegram.TelegramException
 import com.novo.drive.data.local.dao.StorageChannelDao
 import com.novo.drive.data.local.entity.StorageChannelEntity
+import com.novo.drive.domain.model.ChannelMergePhase
+import com.novo.drive.domain.model.ChannelMergeProgress
 import com.novo.drive.domain.model.DriveChannel
+import com.novo.drive.domain.model.PendingChannelMerge
 import com.novo.drive.domain.repository.ChannelRepository
 import com.novo.drive.domain.repository.ExclusionRepository
 import com.novo.drive.domain.repository.SettingsRepository
@@ -17,6 +20,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
@@ -29,7 +34,9 @@ class ChannelRepositoryImpl(
     private val settingsRepository: SettingsRepository,
     private val syncRepository: SyncRepository,
     private val channelOwnership: ChannelOwnership,
-    private val exclusionRepository: ExclusionRepository
+    private val exclusionRepository: ExclusionRepository,
+    private val mergeCheckpointStore: ChannelMergeCheckpointStore? = null,
+    private val channelMergeUseCase: ChannelMergeUseCase? = null
 ) : ChannelRepository {
 
     override fun observeChannels(): Flow<List<DriveChannel>> = combine(
@@ -37,6 +44,45 @@ class ChannelRepositoryImpl(
         settingsRepository.preferences.map { it.storageChatId }
     ) { channels, activeId ->
         channels.map { channel -> channel.toDomain(activeId) }
+    }
+
+    override fun observePendingMerges(): Flow<List<PendingChannelMerge>> =
+        mergeCheckpointStore?.observePending() ?: flowOf(emptyList())
+
+    override fun mergeChannel(
+        sourceChatId: Long,
+        targetChatId: Long,
+        deleteSourceAfterMerge: Boolean
+    ): Flow<ChannelMergeProgress> = flow {
+        val useCase = channelMergeUseCase
+        if (useCase == null) {
+            emit(
+                ChannelMergeProgress(
+                    sourceChatId = sourceChatId,
+                    targetChatId = targetChatId,
+                    phase = ChannelMergePhase.FAILED,
+                    error = AppError.UnsupportedOperation("Channel merge is unavailable")
+                )
+            )
+            return@flow
+        }
+        useCase.execute(sourceChatId, targetChatId, deleteSourceAfterMerge).collect { progress ->
+            if (progress.phase == ChannelMergePhase.COMPLETED) {
+                if (progress.sourceDeleted) {
+                    val activeId = settingsRepository.preferences.first().storageChatId
+                    if (activeId == sourceChatId) {
+                        settingsRepository.update { it.copy(storageChatId = targetChatId) }
+                        channelDao.touch(targetChatId, System.currentTimeMillis())
+                    }
+                    forget(sourceChatId)
+                }
+                val activeId = settingsRepository.preferences.first().storageChatId
+                if (activeId == targetChatId && channelDao.byId(targetChatId)?.lastOpenedAt != 0L) {
+                    runCatching { syncRepository.fullResync() }
+                }
+            }
+            emit(progress)
+        }
     }
 
     override suspend fun refresh(): AppResult<List<DriveChannel>> = runTelegram {
@@ -175,8 +221,9 @@ class ChannelRepositoryImpl(
             }
         } else {
             SafeLog.d(TAG, "Switched to an already indexed drive")
+            if (known.lastOpenedAt == 0L) syncRepository.incrementalSync()
             AppResult.Success(Unit)
-        }.also { if (known.lastOpenedAt == 0L) syncRepository.incrementalSync() }
+        }
     }
 
     override suspend fun rename(chatId: Long, label: String): AppResult<Unit> = runTelegram {
@@ -216,6 +263,9 @@ class ChannelRepositoryImpl(
 
     override suspend fun setBackupFolders(chatId: Long, folders: Set<String>) {
         channelDao.setBackupFolders(chatId, folders.joinToString(FOLDER_SEPARATOR))
+        settingsRepository.update { prefs ->
+            if (prefs.backupFolders.isNotEmpty()) prefs.copy(backupFolders = emptySet()) else prefs
+        }
     }
 
     /**
@@ -236,6 +286,15 @@ class ChannelRepositoryImpl(
     }
 
     private suspend fun forget(chatId: Long) {
+        channelDao.deleteFileParts(chatId)
+        channelDao.deleteThumbnails(chatId)
+        channelDao.deleteOcrTexts(chatId)
+        channelDao.deleteCacheEntries(chatId)
+        channelDao.deleteBackupRecords(chatId)
+        channelDao.deleteExclusions(chatId)
+        channelDao.deleteFolderTombstones(chatId)
+        channelDao.deletePendingDeletes(chatId)
+        channelDao.deleteTransfers(chatId)
         channelDao.deleteFiles(chatId)
         channelDao.deleteFolders(chatId)
         channelDao.delete(chatId)

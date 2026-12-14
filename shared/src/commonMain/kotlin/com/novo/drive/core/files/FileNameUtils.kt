@@ -4,8 +4,10 @@ object FileNameUtils {
 
     private val invalidChars = Regex("[\\\\/:*?\"<>|\\x00-\\x1F]")
 
-    fun sanitize(name: String): String =
-        invalidChars.replace(name.trim(), "_").take(255).ifEmpty { "unnamed" }
+    fun sanitize(name: String): String {
+        val cleaned = invalidChars.replace(name.trim(), "_").take(255)
+        return if (cleaned.isEmpty() || cleaned.all { it == '.' }) "unnamed" else cleaned
+    }
 
     fun extensionOf(name: String): String = name.substringAfterLast('.', "")
 

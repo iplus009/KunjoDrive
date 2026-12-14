@@ -1,5 +1,6 @@
 package com.novo.drive.presentation.home
 
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.CreateNewFolder
@@ -18,7 +19,6 @@ import com.novo.drive.domain.model.AppTheme
 import com.novo.drive.domain.model.DriveFolder
 import com.novo.drive.core.bridge.KunjoBridge
 import com.novo.drive.presentation.components.custom.DynamicStorageIsland
-import com.novo.drive.presentation.music.IplusMiniPlayer
 import com.novo.drive.presentation.navigation.LocalBottomBarInset
 import org.koin.compose.koinInject
 import com.novo.drive.presentation.components.FolderInfoSheet
@@ -31,30 +31,26 @@ import org.jetbrains.compose.resources.painterResource
 import com.novo.drive.resources.ic_launcher
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.FolderShared
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import com.novo.drive.domain.model.FileCategory
-import com.novo.drive.presentation.components.glass.LiquidGlassCard
 import com.novo.drive.presentation.components.glass.SecureVaultPinDialog
-import com.novo.drive.presentation.components.glass.CyberStorageGaugeCard
 import com.novo.drive.presentation.components.glass.FolderActionBottomSheet
 import com.novo.drive.presentation.theme.LocalIplusPalette
 import androidx.compose.material.icons.filled.MoreVert
-import com.novo.drive.presentation.components.glass.LiquidGlassButton
-import com.novo.drive.presentation.components.glass.liquidGlass
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
 import com.novo.drive.presentation.components.chartColor
+import com.novo.drive.presentation.components.craft.CraftCard
+import com.novo.drive.presentation.components.craft.CraftPillButton
+import com.novo.drive.presentation.components.craft.CraftRadius
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import androidx.compose.ui.graphics.Color
 import com.novo.drive.resources.common_category_archives
 import com.novo.drive.resources.common_category_audio
@@ -63,19 +59,9 @@ import com.novo.drive.resources.common_category_other
 import com.novo.drive.resources.common_category_photos
 import com.novo.drive.resources.common_category_videos
 import com.novo.drive.resources.common_done
-import com.novo.drive.resources.family_drive_how_it_works
-import com.novo.drive.resources.family_drive_step1_desc
-import com.novo.drive.resources.family_drive_step1_title
-import com.novo.drive.resources.family_drive_step2_desc
-import com.novo.drive.resources.family_drive_step2_title
-import com.novo.drive.resources.family_drive_step3_desc
-import com.novo.drive.resources.family_drive_step3_title
-import com.novo.drive.resources.family_drive_tagline
-import com.novo.drive.resources.family_drive_title
 import com.novo.drive.resources.home_family_drive_subtitle
 import com.novo.drive.resources.home_section_categories
 import com.novo.drive.resources.home_section_family_drive
-import com.novo.drive.resources.settings_channels
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -94,6 +80,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -103,7 +90,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
@@ -119,8 +105,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -152,7 +136,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
@@ -171,6 +154,8 @@ import com.novo.drive.domain.model.BackupSessionStatus
 import com.novo.drive.domain.model.FileSortField
 import com.novo.drive.domain.model.SortDirection
 import com.novo.drive.domain.model.StorageSlice
+import com.novo.drive.domain.model.TransferState
+import com.novo.drive.domain.model.TransferTask
 import com.novo.drive.presentation.collection.CollectionType
 import com.novo.drive.presentation.common.AgeBucket
 import com.novo.drive.presentation.common.CollectSnackbarMessages
@@ -200,6 +185,7 @@ import com.novo.drive.resources.backup_age_days
 import com.novo.drive.resources.backup_age_hours
 import com.novo.drive.resources.backup_age_minutes
 import com.novo.drive.resources.collection_offline_on_device
+import com.novo.drive.resources.common_backup_queued
 import com.novo.drive.resources.common_cancel
 import com.novo.drive.resources.common_pause
 import com.novo.drive.resources.common_resume
@@ -221,6 +207,8 @@ import com.novo.drive.resources.home_cancel_backup_title
 import com.novo.drive.resources.home_choose_folders
 import com.novo.drive.resources.home_deleted_files_kept_removal
 import com.novo.drive.resources.home_failed_count
+import com.novo.drive.resources.home_live_transfers_more
+import com.novo.drive.resources.home_live_transfers_view_all
 import com.novo.drive.resources.home_lock_app
 import com.novo.drive.resources.home_not_backed_up_count
 import com.novo.drive.resources.home_open_drives
@@ -245,6 +233,9 @@ import com.novo.drive.resources.home_sync_now
 import com.novo.drive.resources.home_transfer_history
 import com.novo.drive.resources.home_transfer_history_subtitle
 import com.novo.drive.resources.home_waiting_count
+import com.novo.drive.resources.transfer_stage_joining
+import com.novo.drive.resources.transfer_stage_saving
+import com.novo.drive.resources.transfer_stage_sealing
 import com.novo.drive.resources.trash
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
@@ -485,11 +476,12 @@ fun HomeScreen(
 
     val paletteTop = LocalIplusPalette.current
     val isLightTheme = paletteTop.theme == AppTheme.LIGHT
-    val topPrimaryText = if (isLightTheme) Color(0xFF0F172A) else Color.White
-    val topSecondaryText = if (isLightTheme) Color(0xFF475569) else Color.White.copy(alpha = 0.65f)
+    val topPrimaryText = MaterialTheme.colorScheme.onBackground
+    val topSecondaryText = MaterialTheme.colorScheme.onSurfaceVariant
     val kunjoBridge = koinInject<KunjoBridge>()
     val activeMiniAudio by kunjoBridge.media.currentAudio.collectAsStateWithLifecycle()
-    val miniPlayerExtraBottom = if (activeMiniAudio != null) 78.dp else 0.dp
+    val isMiniPlayerVisible by kunjoBridge.media.isMiniPlayerVisible.collectAsStateWithLifecycle()
+    val miniPlayerExtraBottom = if (isMiniPlayerVisible && activeMiniAudio != null) 80.dp else 0.dp
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -503,10 +495,10 @@ fun HomeScreen(
                             painter = painterResource(Res.drawable.ic_launcher),
                             contentDescription = null,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                         )
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(CraftSpacing.Sm))
                         Column {
                             Text(
                                 text = stringResource(Res.string.app_name),
@@ -519,6 +511,9 @@ fun HomeScreen(
                                 connection = state.connection,
                                 known = !state.loading
                             )
+                            LaunchedEffect(status) {
+                                if (status != null) lastConnectionStatus = status
+                            }
                             val shown = status ?: lastConnectionStatus
                             if (shown != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -567,7 +562,7 @@ fun HomeScreen(
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Transparent,
-                    scrolledContainerColor = if (isLightTheme) Color.White.copy(alpha = 0.94f) else paletteTop.surfaceColor.copy(alpha = 0.92f)
+                    scrolledContainerColor = paletteTop.surfaceColor.copy(alpha = if (isLightTheme) 0.94f else 0.92f)
                 ),
                 windowInsets = WindowInsets.statusBars
             )
@@ -601,6 +596,17 @@ fun HomeScreen(
                     }
                 }
             }
+            if (state.activeTransferCount > 0) {
+                item(key = "live-transfers") {
+                    Column {
+                        LiveActiveTransfersCard(
+                            activeTransferCount = state.activeTransferCount,
+                            transfers = state.activeTransfers,
+                            onClick = onOpenTransfers
+                        )
+                    }
+                }
+            }
             if (capabilities.supportsAutoBackup) {
                 item(key = "backup") {
                     Column {
@@ -612,7 +618,8 @@ fun HomeScreen(
                             onBackUpPending = viewModel::backUpPending,
                             onPause = viewModel::pauseBackup,
                             onResume = viewModel::resumeBackup,
-                            onCancel = { confirmCancelBackup = it }
+                            onCancel = { confirmCancelBackup = it },
+                            onOpenTransfers = onOpenTransfers
                         )
                     }
                 }
@@ -673,7 +680,7 @@ fun HomeScreen(
                 }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(CraftSpacing.ItemGap)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -690,14 +697,16 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val chipShape = RoundedCornerShape(8.dp)
+                            val chipShape = RoundedCornerShape(CraftRadius.Sm)
                             Box(
                                 modifier = Modifier
                                     .clip(chipShape)
                                     .background(palette.accentSecondary.copy(alpha = 0.14f))
-                                    .border(1.dp, palette.accentSecondary.copy(alpha = 0.40f), chipShape)
+                                    .border(CraftSizes.Hairline, palette.accentSecondary.copy(alpha = 0.40f), chipShape)
                                     .clickable { showCreateRootFolderDialog = true }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .heightIn(min = CraftSizes.MinTouchTarget)
+                                    .padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.Xxs),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = if (isBn) "+ নতুন" else "+ New",
@@ -710,9 +719,11 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .clip(chipShape)
                                     .background(palette.accentPrimary.copy(alpha = 0.14f))
-                                    .border(1.dp, palette.accentPrimary.copy(alpha = 0.40f), chipShape)
+                                    .border(CraftSizes.Hairline, palette.accentPrimary.copy(alpha = 0.40f), chipShape)
                                     .clickable { onOpenRootFiles() }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .heightIn(min = CraftSizes.MinTouchTarget)
+                                    .padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.Xxs),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = if (isBn) "সব দেখুন" else "View all",
@@ -725,10 +736,11 @@ fun HomeScreen(
                     }
 
                     if (state.recentFolders.isEmpty()) {
-                        LiquidGlassCard(
+                        CraftCard(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            onClick = { showCreateRootFolderDialog = true }
+                            shape = CraftShapes.Card,
+                            onClick = { showCreateRootFolderDialog = true },
+                            contentPadding = PaddingValues(0.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -740,7 +752,7 @@ fun HomeScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(CraftShapes.CardCompact)
                                         .background(palette.accentPrimary.copy(alpha = 0.16f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -780,15 +792,11 @@ fun HomeScreen(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .liquidGlassBackground(
-                                                shape = RoundedCornerShape(18.dp),
-                                                tintAlpha = 0.72f,
-                                                borderAlpha = 0.12f,
-                                                borderWidth = 1.dp
-                                            )
+                                            .clip(CraftShapes.Card)
+                                            .background(palette.cardBackground)
+                                            .border(CraftSizes.Hairline, palette.cardBorder, CraftShapes.Card)
                                             .clickable(role = Role.Button) { onOpenFolder(folder.id) }
-                                            .padding(14.dp)
+                                            .padding(CraftSpacing.Md)
                                     ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Row(
@@ -799,7 +807,7 @@ fun HomeScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .size(36.dp)
-                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .clip(RoundedCornerShape(CraftRadius.Md))
                                                         .background(fColor.copy(alpha = 0.16f)),
                                                     contentAlignment = Alignment.Center
                                                 ) {
@@ -812,7 +820,7 @@ fun HomeScreen(
                                                 }
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(44.dp)
+                                                        .size(CraftSizes.MinTouchTarget)
                                                         .clip(CircleShape)
                                                         .clickable(role = Role.Button) {
                                                             selectedFolderForSheet = folder
@@ -823,7 +831,7 @@ fun HomeScreen(
                                                         imageVector = Icons.Filled.MoreVert,
                                                         contentDescription = "Folder Actions",
                                                         tint = topSecondaryText,
-                                                        modifier = Modifier.size(18.dp)
+                                                        modifier = Modifier.size(CraftSizes.IconSm)
                                                     )
                                                 }
                                             }
@@ -848,8 +856,8 @@ fun HomeScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(3.dp)
-                                                    .clip(RoundedCornerShape(1.5.dp))
+                                                    .height(CraftSpacing.Xxs)
+                                                    .clip(RoundedCornerShape(CraftSpacing.Xxs))
                                                     .background(topPrimaryText.copy(alpha = 0.10f))
                                             ) {
                                                 Box(
@@ -870,11 +878,13 @@ fun HomeScreen(
                     }
                 }
             }
-            item(key = "secure-vault") {
-                Column {
-                    SecureVaultCard(
-                        onOpenVault = { showVaultPinDialog = true }
-                    )
+            if (state.showHiddenSection) {
+                item(key = "secure-vault") {
+                    Column {
+                        SecureVaultCard(
+                            onOpenVault = { showVaultPinDialog = true }
+                        )
+                    }
                 }
             }
             if (state.favoriteFolders.isNotEmpty()) {
@@ -887,6 +897,7 @@ fun HomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = CraftSizes.MinTouchTarget)
                                         .clip(MaterialTheme.shapes.medium)
                                         .clickable(role = Role.Button) { onOpenFolder(folder.id) }
                                         .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -912,12 +923,13 @@ fun HomeScreen(
             }
             if (state.showRecentSection && state.recentFiles.isNotEmpty()) {
                 item(key = "recent") {
+                    val palette = LocalIplusPalette.current
                     Column {
                         SectionHeader(stringResource(Res.string.home_section_recent))
                         Spacer(Modifier.height(8.dp))
                         LazyRow(
                             state = recentState,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(CraftSpacing.ItemGap),
                             modifier = Modifier.keyboardCollection(
                                 recentKeyboard,
                                 state.recentFiles.size
@@ -929,11 +941,8 @@ fun HomeScreen(
                                         .keyboardCollectionItem(recentKeyboard, index)
                                         .width(112.dp)
                                         .clip(MaterialTheme.shapes.large)
-                                        .liquidGlassBackground(
-                                            shape = MaterialTheme.shapes.large,
-                                            tintAlpha = 0.55f,
-                                            borderAlpha = 0.30f
-                                        )
+                                        .background(palette.cardBackground)
+                                        .border(CraftSizes.Hairline, palette.cardBorder, MaterialTheme.shapes.large)
                                         .clickable(role = Role.Button) {
                                             onOpenFile(
                                                 file.id,
@@ -943,7 +952,7 @@ fun HomeScreen(
                                                 )
                                             )
                                         }
-                                        .padding(6.dp)
+                                        .padding(CraftSpacing.Xs)
                                 ) {
                                     FileThumbnail(
                                         file = file,
@@ -952,13 +961,13 @@ fun HomeScreen(
                                             .size(100.dp)
                                             .clip(MaterialTheme.shapes.medium)
                                     )
-                                    Spacer(Modifier.height(6.dp))
+                                    Spacer(Modifier.height(CraftSpacing.Xs))
                                     Text(
                                         text = file.name,
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 2.dp)
+                                        modifier = Modifier.padding(horizontal = CraftSpacing.Xxs)
                                     )
                                 }
                             }
@@ -983,13 +992,6 @@ fun HomeScreen(
             }
         }
     }
-        IplusMiniPlayer(
-            bridge = kunjoBridge,
-            onOpenStudio = onOpenMusicPlayer,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = LocalBottomBarInset.current + 8.dp)
-        )
     }
 }
 
@@ -1108,16 +1110,15 @@ private fun CollectionRow(
     subtitle: String,
     onClick: () -> Unit
 ) {
+    val palette = LocalIplusPalette.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .liquidGlassBackground(
-                shape = MaterialTheme.shapes.large,
-                tintAlpha = 0.52f,
-                borderAlpha = 0.28f
-            )
+            .clip(MaterialTheme.shapes.large)
+            .background(palette.cardBackground)
+            .border(CraftSizes.Hairline, palette.cardBorder, MaterialTheme.shapes.large)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = CraftSpacing.Md, vertical = CraftSpacing.Md)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1136,13 +1137,13 @@ private fun CollectionRow(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(CraftSizes.IconLg)
                 )
             }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(CraftSpacing.Xxs))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
@@ -1165,7 +1166,132 @@ private fun SectionHeader(title: String) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BackupCard(
+internal fun LiveActiveTransfersCard(
+    activeTransferCount: Int,
+    transfers: List<TransferTask>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val visibleTransfers = remember(transfers) {
+        transfers.sortedBy { if (it.state == TransferState.RUNNING) 0 else 1 }
+            .take(MAX_LIVE_TRANSFER_ROWS)
+    }
+    CraftCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        contentPadding = PaddingValues(CraftSpacing.Lg),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.SwapVert,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = stringResource(Res.string.home_active_transfers, activeTransferCount),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = stringResource(Res.string.home_live_transfers_view_all),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        if (visibleTransfers.isNotEmpty()) {
+            Spacer(Modifier.height(CraftSpacing.Md))
+            Column(verticalArrangement = Arrangement.spacedBy(CraftSpacing.Sm)) {
+                visibleTransfers.forEach { transfer ->
+                    LiveTransferRow(transfer)
+                }
+            }
+        }
+        val remaining = activeTransferCount - visibleTransfers.size
+        if (remaining > 0) {
+            Spacer(Modifier.height(CraftSpacing.Sm))
+            Text(
+                text = pluralStringResource(Res.plurals.home_live_transfers_more, remaining, remaining),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LiveTransferRow(transfer: TransferTask) {
+    val stageLabel = when (transfer.stage?.name) {
+        "SEALING" -> stringResource(Res.string.transfer_stage_sealing)
+        "JOINING" -> stringResource(Res.string.transfer_stage_joining)
+        "SAVING" -> stringResource(Res.string.transfer_stage_saving)
+        else -> null
+    }
+    val statusText = when {
+        stageLabel != null -> "$stageLabel · ${Formatters.percent(transfer.progress)}"
+        transfer.state == TransferState.RUNNING -> buildString {
+            append(Formatters.percent(transfer.progress))
+            if (transfer.speedBytesPerSecond > 0L) {
+                append(" · ")
+                append(Formatters.speed(transfer.speedBytesPerSecond))
+            }
+        }
+        else -> stringResource(Res.string.common_backup_queued)
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = transfer.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        LinearWavyProgressIndicator(
+            progress = { transfer.progress },
+            amplitude = { if (transfer.state == TransferState.RUNNING) 1f else 0f },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun BackupCard(
     state: HomeUiState,
     scanning: Boolean,
     onChooseFolders: () -> Unit,
@@ -1173,14 +1299,14 @@ private fun BackupCard(
     onBackUpPending: () -> Unit,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
-    onCancel: (String) -> Unit
+    onCancel: (String) -> Unit,
+    onOpenTransfers: () -> Unit = {}
 ) {
-    LiquidGlassCard(
+    CraftCard(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
-        elevation = 6.dp,
-        tintAlpha = 0.65f,
-        borderWidth = 1.dp
+        contentPadding = PaddingValues(0.dp),
+        onClick = onOpenTransfers
     ) {
         val statusIcon = when {
             state.rebuilding -> Icons.Filled.CloudSync
@@ -1193,22 +1319,15 @@ private fun BackupCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primaryContainer,
-                            MaterialTheme.colorScheme.secondaryContainer
-                        )
-                    )
-                )
-                .padding(20.dp)
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .padding(CraftSpacing.Lg)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(CraftShapes.Card)
                         .background(
                             MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f)
                         )
@@ -1313,7 +1432,7 @@ private fun BackupCard(
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 ),
                                 border = BorderStroke(
-                                    width = 1.dp,
+                                    width = CraftSizes.Hairline,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                         .copy(alpha = 0.5f)
                                 )
@@ -1327,7 +1446,7 @@ private fun BackupCard(
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(CraftSpacing.Xs))
                         Text(
                             text = stringResource(
                                 Res.string.home_session_progress,
@@ -1438,151 +1557,6 @@ private fun rememberConnectionStatus(
     }
 }
 
-@Composable
-private fun StorageCard(slices: List<StorageSlice>, modifier: Modifier = Modifier) {
-    CyberStorageGaugeCard(
-        slices = slices,
-        modifier = modifier
-    )
-}
-
-@Composable
-private fun LegacyStorageCard(slices: List<StorageSlice>, modifier: Modifier = Modifier) {
-    val totalBytes = remember(slices) { slices.sumOf { it.totalBytes } }
-    val totalFiles = remember(slices) { slices.sumOf { it.fileCount } }
-
-    LiquidGlassCard(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.extraLarge,
-        elevation = 6.dp,
-        tintAlpha = 0.65f,
-        borderWidth = 1.dp
-    ) {
-        Column(modifier = Modifier.padding(20.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = Formatters.bytes(totalBytes),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = pluralStringResource(Res.plurals.file_count, totalFiles, totalFiles),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .liquidGlassBackground(
-                            shape = CircleShape,
-                            tintAlpha = 0.8f,
-                            borderAlpha = 0.5f
-                        )
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(
-                        text = if (com.novo.drive.presentation.common.isBengaliUi()) "আনলিমিটেড ক্লাউড" else "Unlimited cloud",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            StorageBar(slices = slices, totalBytes = totalBytes)
-            Spacer(Modifier.height(16.dp))
-            StorageLegend(slices = slices, totalBytes = totalBytes)
-        }
-    }
-}
-
-/** Every slice keeps a sliver, so nothing vanishes entirely. */
-@Composable
-private fun StorageBar(slices: List<StorageSlice>, totalBytes: Long) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(BAR_HEIGHT),
-        horizontalArrangement = Arrangement.spacedBy(BAR_GAP)
-    ) {
-        slices.forEach { slice ->
-            val fraction = (slice.totalBytes.toFloat() / totalBytes).coerceAtLeast(MIN_SLICE)
-            Box(
-                modifier = Modifier
-                    .weight(fraction)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(slice.category.chartColor())
-            )
-        }
-    }
-}
-
-private val LegendTextStyle: TextStyle
-    @Composable get() = MaterialTheme.typography.bodyLarge
-
-@Composable
-private fun StorageLegend(slices: List<StorageSlice>, totalBytes: Long) {
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.weight(1f)) {
-            slices.forEach { slice ->
-                Row(
-                    modifier = Modifier.padding(vertical = LEGEND_ROW_GAP),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(LEGEND_DOT)
-                            .clip(CircleShape)
-                            .background(slice.category.chartColor())
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = slice.category.label(),
-                        style = LegendTextStyle,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            slices.forEach { slice ->
-                val percent = slice.totalBytes * 100f / totalBytes
-                Text(
-                    text = if (percent < 1f) {
-                        stringResource(Res.string.home_storage_percent_min)
-                    } else {
-                        stringResource(Res.string.home_storage_percent, percent.roundToInt())
-                    },
-                    style = LegendTextStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.padding(vertical = LEGEND_ROW_GAP)
-                )
-            }
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(horizontalAlignment = Alignment.End) {
-            slices.forEach { slice ->
-                Text(
-                    text = Formatters.bytes(slice.totalBytes),
-                    style = LegendTextStyle,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    modifier = Modifier.padding(vertical = LEGEND_ROW_GAP)
-                )
-            }
-        }
-    }
-}
-
 /**
  * A disabled schedule outranks a stale timestamp, which means nothing while nothing is scheduled.
  */
@@ -1626,11 +1600,7 @@ private fun backupFreshnessLabel(
 
 private val AVATAR_SIZE = 32.dp
 private const val RECOVERED_VISIBLE_MS = 2_000L
-private val BAR_HEIGHT = 14.dp
-private val BAR_GAP = 3.dp
-private val LEGEND_DOT = 12.dp
-private const val MIN_SLICE = 0.02f
-private val LEGEND_ROW_GAP = 6.dp
+private const val MAX_LIVE_TRANSFER_ROWS = 3
 
 
 @Composable
@@ -1642,9 +1612,10 @@ private fun SmartCategoriesSection(
 ) {
     val isBn = LocalLocaleList.current.firstOrNull()?.language?.startsWith("bn") == true
     val sliceMap = remember(slices) { slices.associateBy { it.category } }
+    val palette = LocalIplusPalette.current
     Column {
         SectionHeader(stringResource(Res.string.home_section_categories))
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(CraftSpacing.ItemGap))
         val categories = listOf(
             Triple(FileCategory.IMAGE, Icons.Filled.PhotoLibrary, Res.string.common_category_photos),
             Triple(FileCategory.VIDEO, Icons.Filled.VideoLibrary, Res.string.common_category_videos),
@@ -1653,7 +1624,7 @@ private fun SmartCategoriesSection(
             Triple(FileCategory.ARCHIVE, Icons.Filled.Archive, Res.string.common_category_archives),
             Triple(FileCategory.OTHER, Icons.Filled.Android, Res.string.common_category_other)
         )
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(CraftSpacing.ItemGap)) {
             for (row in categories.chunked(2)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1667,21 +1638,17 @@ private fun SmartCategoriesSection(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(18.dp))
-                                .liquidGlassBackground(
-                                    shape = RoundedCornerShape(18.dp),
-                                    tintAlpha = 0.70f,
-                                    borderAlpha = 0.12f,
-                                    borderWidth = 1.dp
-                                )
+                                .clip(CraftShapes.Card)
+                                .background(palette.cardBackground)
+                                .border(CraftSizes.Hairline, palette.cardBorder, CraftShapes.Card)
                                 .clickable(role = Role.Button) { onOpenCategory(cat) }
-                                .padding(14.dp)
+                                .padding(CraftSpacing.Md)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(CraftRadius.Md))
                                         .background(color.copy(alpha = 0.16f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1764,7 +1731,7 @@ private fun KunjoPowerSuiteDeck(
         ) to onOpenCinema
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(CraftSpacing.ItemGap)) {
         SectionHeader(if (isBn) "কুঞ্জ কমান্ড ডেক" else "Command deck")
         tools.chunked(2).forEach { rowTools ->
             Row(
@@ -1774,19 +1741,20 @@ private fun KunjoPowerSuiteDeck(
                 rowTools.forEach { (info, action) ->
                     val (title, subtitle, iconPair) = info
                     val (icon, tint) = iconPair
-                    LiquidGlassCard(
+                    CraftCard(
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(18.dp),
-                        onClick = action
+                        shape = CraftShapes.Card,
+                        onClick = action,
+                        contentPadding = PaddingValues(0.dp)
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(CraftSpacing.Md),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .size(40.dp)
+                                    .clip(CraftShapes.CardCompact)
                                     .background(tint.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1827,26 +1795,21 @@ private fun SecureVaultCard(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalIplusPalette.current
-    LiquidGlassCard(
+    CraftCard(
         shape = MaterialTheme.shapes.extraLarge,
-        elevation = 6.dp,
-        tintAlpha = 0.65f,
-        borderWidth = 1.dp,
-        glowColor = palette.glowColor,
         modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(0.dp),
         onClick = onOpenVault
     ) {
         Row(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.padding(CraftSpacing.Lg),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(CraftSizes.MinTouchTarget)
                     .background(
-                        brush = Brush.linearGradient(
-                            listOf(palette.accentPrimary, palette.accentSecondary)
-                        ),
+                        color = palette.accentPrimary,
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center
@@ -1854,7 +1817,7 @@ private fun SecureVaultCard(
                 Icon(
                     imageVector = Icons.Filled.Lock,
                     contentDescription = null,
-                    tint = Color(0xFF090D16),
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -1869,12 +1832,10 @@ private fun SecureVaultCard(
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .liquidGlassBackground(
-                                shape = CircleShape,
-                                tintAlpha = 0.7f,
-                                borderAlpha = 0.4f
-                            )
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .clip(CircleShape)
+                            .background(palette.surfaceColor)
+                            .border(CraftSizes.Hairline, palette.surfaceBorder, CircleShape)
+                            .padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.Xxs)
                     ) {
                         Text(
                             text = if (isBn) "PIN সুরক্ষিত" else "PIN protected",
@@ -1883,7 +1844,7 @@ private fun SecureVaultCard(
                         )
                     }
                 }
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(CraftSpacing.Xxs))
                 Text(
                     text = if (isBn) "গোপন ও ব্যক্তিগত ফাইল পিন দিয়ে সুরক্ষিত রাখুন" else "Keep confidential files protected with a PIN",
                     style = MaterialTheme.typography.bodySmall,
@@ -1892,205 +1853,4 @@ private fun SecureVaultCard(
             }
         }
     }
-}
-
-@Composable
-private fun FamilyDriveCard(
-    onOpenGuide: () -> Unit,
-    onOpenChannels: () -> Unit
-) {
-    val shape = MaterialTheme.shapes.extraLarge
-    LiquidGlassCard(
-        shape = shape,
-        elevation = 6.dp,
-        tintAlpha = 0.60f,
-        borderWidth = 1.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.People,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    val isBn = LocalLocaleList.current.firstOrNull()?.language?.startsWith("bn") == true
-                    Text(
-                        text = if (isBn) "পারিবারিক ক্লাউড ভল্ট" else "Family cloud vault",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = if (isBn) "পরিবারের সবার জন্য সুরক্ষিত শেয়ার্ড ক্লাউড ও স্মৃতিসমূহ" else "Secure shared cloud for family files and memories",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                LiquidGlassButton(
-                    onClick = onOpenGuide,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        Icons.Filled.Info,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.size(6.dp))
-                    Text(stringResource(Res.string.family_drive_how_it_works))
-                }
-                LiquidGlassButton(
-                    onClick = onOpenChannels,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        Icons.Filled.FolderShared,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.size(6.dp))
-                    Text(stringResource(Res.string.settings_channels))
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun FamilyDriveGuideDialog(onDismiss: () -> Unit, onOpenChannels: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.People,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(stringResource(Res.string.family_drive_title))
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = stringResource(Res.string.family_drive_tagline),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(4.dp))
-
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = stringResource(Res.string.family_drive_step1_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(Res.string.family_drive_step1_desc),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = stringResource(Res.string.family_drive_step2_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(Res.string.family_drive_step2_desc),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = stringResource(Res.string.family_drive_step3_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(Res.string.family_drive_step3_desc),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shapes = ButtonDefaults.shapes()
-            ) {
-                Text(if (com.novo.drive.presentation.common.isBengaliUi()) "বন্ধ করুন" else "Close")
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onDismiss()
-                    onOpenChannels()
-                },
-                shapes = ButtonDefaults.shapes()
-            ) {
-                Text(if (com.novo.drive.presentation.common.isBengaliUi()) "ড্রাইভ চ্যানেল সেটআপ" else "Setup Drive Channels")
-            }
-        }
-    )
 }

@@ -7,4 +7,6 @@ interface ThumbnailStore {
     suspend fun thumbnailBytes(fileId: String): ByteArray?
 
     suspend fun uploadThumbnailFile(fileId: String): File?
+
+    suspend fun invalidate(fileId: String) {}
 }

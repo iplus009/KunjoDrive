@@ -3,7 +3,8 @@ package com.novo.drive.core.security
 import com.novo.drive.core.crypto.PassphraseKdf
 import com.novo.drive.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.first
-import java.security.MessageDigest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Base64
 import kotlin.math.max
 
@@ -18,6 +19,22 @@ class VaultSecurityManager(
     private val settingsRepository: SettingsRepository,
     private val passphraseKdf: PassphraseKdf = PassphraseKdf()
 ) {
+    internal var monoTimeMs: () -> Long = { System.nanoTime() / 1_000_000L }
+    internal var wallTimeMs: () -> Long = { System.currentTimeMillis() }
+
+    @Volatile
+    private var lockoutUntilMonoMs: Long? = null
+    private val pinMutex = Mutex()
+
+    private fun remainingLockoutMs(vaultLockoutUntilMs: Long): Long {
+        val monoRemaining = lockoutUntilMonoMs?.let { (it - monoTimeMs()).coerceAtLeast(0L) } ?: 0L
+        val wallRemaining = if (vaultLockoutUntilMs > 0L) {
+            (vaultLockoutUntilMs - wallTimeMs()).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return maxOf(monoRemaining, wallRemaining)
+    }
 
     suspend fun isPinConfigured(): Boolean {
         val prefs = settingsRepository.preferences.first()
@@ -32,24 +49,41 @@ class VaultSecurityManager(
 
     suspend fun isLockedOut(): Boolean {
         val prefs = settingsRepository.preferences.first()
-        val now = System.currentTimeMillis()
-        return prefs.vaultLockoutUntilMs > now
+        return remainingLockoutMs(prefs.vaultLockoutUntilMs) > 0L
     }
 
     suspend fun remainingLockoutSeconds(): Int {
         val prefs = settingsRepository.preferences.first()
-        val now = System.currentTimeMillis()
-        val diff = prefs.vaultLockoutUntilMs - now
-        return if (diff > 0) (diff / 1000).toInt() + 1 else 0
+        val diff = remainingLockoutMs(prefs.vaultLockoutUntilMs)
+        return if (diff > 0L) (diff / 1000L).toInt() + 1 else 0
     }
 
-    suspend fun setupPin(pin: String): Boolean {
-        if (pin.length != 4 || !pin.all { it.isDigit() }) return false
+    suspend fun setupPin(pin: String): Boolean = pinMutex.withLock {
+        if (pin.length != 4 || !pin.all { it.isDigit() }) return@withLock false
+        val prefs = settingsRepository.preferences.first()
+        if (prefs.decoyVaultPinHash.isNotBlank() && prefs.decoyVaultPinSalt.isNotBlank()) {
+            val decoySalt = runCatching { Base64.getDecoder().decode(prefs.decoyVaultPinSalt) }.getOrNull()
+            val decoyExpected = runCatching { Base64.getDecoder().decode(prefs.decoyVaultPinHash) }.getOrNull()
+            if (decoySalt != null && decoyExpected != null) {
+                val candidate = passphraseKdf.deriveKey(pin.toCharArray(), decoySalt)
+                val collides = try {
+                    NativeSecurityBridge.constantTimeEquals(candidate, decoyExpected)
+                } finally {
+                    NativeSecurityBridge.wipeByteArray(candidate)
+                }
+                if (collides) return@withLock false
+            }
+        }
         val salt = passphraseKdf.newSalt()
         val hash = passphraseKdf.deriveKey(pin.toCharArray(), salt)
         val saltBase64 = Base64.getEncoder().encodeToString(salt)
-        val hashBase64 = Base64.getEncoder().encodeToString(hash)
+        val hashBase64 = try {
+            Base64.getEncoder().encodeToString(hash)
+        } finally {
+            NativeSecurityBridge.wipeByteArray(hash)
+        }
 
+        lockoutUntilMonoMs = null
         settingsRepository.update {
             it.copy(
                 vaultPinSalt = saltBase64,
@@ -62,71 +96,80 @@ class VaultSecurityManager(
                 vaultLockoutUntilMs = 0L
             )
         }
-        return true
+        true
     }
 
-    suspend fun setupDecoyPin(decoyPin: String): Boolean {
-        if (decoyPin.length != 4 || !decoyPin.all { it.isDigit() }) return false
+    suspend fun setupDecoyPin(decoyPin: String): Boolean = pinMutex.withLock {
+        if (decoyPin.length != 4 || !decoyPin.all { it.isDigit() }) return@withLock false
         val prefs = settingsRepository.preferences.first()
-        if (prefs.vaultPinSalt.isBlank() || prefs.vaultPinHash.isBlank()) return false
+        if (prefs.vaultPinSalt.isBlank() || prefs.vaultPinHash.isBlank()) return@withLock false
         val salt = runCatching { Base64.getDecoder().decode(prefs.vaultPinSalt) }.getOrNull()
-            ?: return false
+            ?: return@withLock false
         val masterHash = runCatching { Base64.getDecoder().decode(prefs.vaultPinHash) }.getOrNull()
-            ?: return false
+            ?: return@withLock false
         val decoyHash = passphraseKdf.deriveKey(decoyPin.toCharArray(), salt)
         // Decoy PIN must never collide with Master PIN
-        if (NativeSecurityBridge.constantTimeEquals(decoyHash, masterHash)) {
+        val collides = try {
+            NativeSecurityBridge.constantTimeEquals(decoyHash, masterHash)
+        } finally {
             NativeSecurityBridge.wipeByteArray(decoyHash)
-            return false
         }
+        if (collides) return@withLock false
         // A dedicated salt lets the decoy PIN survive master-PIN changes instead of dying with
         // the vault salt it used to share.
         val decoySalt = passphraseKdf.newSalt()
         val decoyHashWithOwnSalt = passphraseKdf.deriveKey(decoyPin.toCharArray(), decoySalt)
-        val decoyBase64 = Base64.getEncoder().encodeToString(decoyHashWithOwnSalt)
+        val decoyBase64 = try {
+            Base64.getEncoder().encodeToString(decoyHashWithOwnSalt)
+        } finally {
+            NativeSecurityBridge.wipeByteArray(decoyHashWithOwnSalt)
+        }
         val decoySaltBase64 = Base64.getEncoder().encodeToString(decoySalt)
-        NativeSecurityBridge.wipeByteArray(decoyHashWithOwnSalt)
         settingsRepository.update {
             it.copy(
                 decoyVaultPinHash = decoyBase64,
                 decoyVaultPinSalt = decoySaltBase64
             )
         }
-        return true
+        true
     }
 
-    suspend fun clearDecoyPin() {
+    suspend fun clearDecoyPin() = pinMutex.withLock {
         settingsRepository.update { it.copy(decoyVaultPinHash = "", decoyVaultPinSalt = "") }
     }
 
-    suspend fun verifyPin(pin: String): PinVerificationResult {
-        if (pin.length != 4) return PinVerificationResult.Incorrect(0)
+    suspend fun verifyPin(pin: String): PinVerificationResult = pinMutex.withLock {
+        if (pin.length != 4) return@withLock PinVerificationResult.Incorrect(0)
         val prefs = settingsRepository.preferences.first()
-        val now = System.currentTimeMillis()
-
-        if (prefs.vaultLockoutUntilMs > now) {
-            val remainingSec = ((prefs.vaultLockoutUntilMs - now) / 1000).toInt() + 1
-            return PinVerificationResult.LockedOut(remainingSec)
+        val now = wallTimeMs()
+        val remainingLockout = remainingLockoutMs(prefs.vaultLockoutUntilMs)
+        if (remainingLockout > 0L) {
+            val remainingSec = (remainingLockout / 1000L).toInt() + 1
+            return@withLock PinVerificationResult.LockedOut(remainingSec)
         }
 
         if (prefs.vaultPinSalt.isBlank() || prefs.vaultPinHash.isBlank()) {
-            return PinVerificationResult.Incorrect(0)
+            return@withLock PinVerificationResult.Incorrect(0)
         }
 
         val salt = runCatching { Base64.getDecoder().decode(prefs.vaultPinSalt) }.getOrNull()
-            ?: return PinVerificationResult.Incorrect(0)
+            ?: return@withLock PinVerificationResult.Incorrect(0)
         val expectedHash = runCatching { Base64.getDecoder().decode(prefs.vaultPinHash) }.getOrNull()
-            ?: return PinVerificationResult.Incorrect(0)
+            ?: return@withLock PinVerificationResult.Incorrect(0)
 
         val computedHash = passphraseKdf.deriveKey(pin.toCharArray(), salt)
-        val matchesMaster = NativeSecurityBridge.constantTimeEquals(computedHash, expectedHash)
+        val matchesMaster = try {
+            NativeSecurityBridge.constantTimeEquals(computedHash, expectedHash)
+        } finally {
+            NativeSecurityBridge.wipeByteArray(computedHash)
+        }
 
         if (matchesMaster) {
-            NativeSecurityBridge.wipeByteArray(computedHash)
+            lockoutUntilMonoMs = null
             settingsRepository.update {
                 it.copy(vaultFailedAttempts = 0, vaultLockoutUntilMs = 0L)
             }
-            return PinVerificationResult.Success
+            return@withLock PinVerificationResult.Success
         }
 
         if (prefs.decoyVaultPinHash.isNotBlank()) {
@@ -137,28 +180,33 @@ class VaultSecurityManager(
             }
             val decoyHash = runCatching { Base64.getDecoder().decode(prefs.decoyVaultPinHash) }.getOrNull()
             val decoyComputed = decoySalt?.let { passphraseKdf.deriveKey(pin.toCharArray(), it) }
-            if (decoyHash != null && decoyComputed != null &&
-                NativeSecurityBridge.constantTimeEquals(decoyComputed, decoyHash)
-            ) {
-                NativeSecurityBridge.wipeByteArray(decoyComputed)
+            val matchesDecoy = try {
+                decoyHash != null && decoyComputed != null &&
+                    NativeSecurityBridge.constantTimeEquals(decoyComputed, decoyHash)
+            } finally {
+                if (decoyComputed != null) NativeSecurityBridge.wipeByteArray(decoyComputed)
+            }
+            if (matchesDecoy) {
+                lockoutUntilMonoMs = null
                 settingsRepository.update {
                     it.copy(vaultFailedAttempts = 0, vaultLockoutUntilMs = 0L)
                 }
-                return PinVerificationResult.DecoySuccess
+                return@withLock PinVerificationResult.DecoySuccess
             }
-            if (decoyComputed != null) NativeSecurityBridge.wipeByteArray(decoyComputed)
         }
-        NativeSecurityBridge.wipeByteArray(computedHash)
 
         val newFailed = prefs.vaultFailedAttempts + 1
         val lockout = if (newFailed >= MAX_ATTEMPTS) now + LOCKOUT_DURATION_MS else 0L
+        if (lockout > 0L) {
+            lockoutUntilMonoMs = monoTimeMs() + LOCKOUT_DURATION_MS
+        }
         settingsRepository.update {
             it.copy(
                 vaultFailedAttempts = newFailed,
                 vaultLockoutUntilMs = lockout
             )
         }
-        return if (lockout > 0L) {
+        if (lockout > 0L) {
             PinVerificationResult.LockedOut((LOCKOUT_DURATION_MS / 1000).toInt())
         } else {
             PinVerificationResult.Incorrect(max(0, MAX_ATTEMPTS - newFailed))
@@ -170,7 +218,8 @@ class VaultSecurityManager(
         return setupPin(newPin)
     }
 
-    suspend fun resetLockout() {
+    suspend fun resetLockout() = pinMutex.withLock {
+        lockoutUntilMonoMs = null
         settingsRepository.update {
             it.copy(vaultFailedAttempts = 0, vaultLockoutUntilMs = 0L)
         }

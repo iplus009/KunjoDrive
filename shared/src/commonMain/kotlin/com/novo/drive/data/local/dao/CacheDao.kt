@@ -34,6 +34,9 @@ interface CacheDao {
     @Query("DELETE FROM cache_entries WHERE path = :path")
     suspend fun delete(path: String)
 
+    @Query("DELETE FROM cache_entries WHERE fileId IN (:fileIds)")
+    suspend fun deleteByFileIds(fileIds: List<String>)
+
     @Query("DELETE FROM cache_entries")
     suspend fun deleteAll()
 }

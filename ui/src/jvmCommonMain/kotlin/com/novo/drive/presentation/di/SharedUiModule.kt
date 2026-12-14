@@ -1,7 +1,7 @@
 package com.novo.drive.presentation.di
 
+import com.novo.drive.core.files.ShareFilePreparer
 import com.novo.drive.presentation.AppViewModel
-import com.novo.drive.presentation.auth.KunjoAuthViewModel
 import com.novo.drive.presentation.channels.ChannelsViewModel
 import com.novo.drive.presentation.cleaner.StorageCleanerViewModel
 import com.novo.drive.presentation.collection.CollectionViewModel
@@ -10,7 +10,6 @@ import com.novo.drive.presentation.files.IplusFileClipboard
 import com.novo.drive.presentation.files.IplusFilesViewModel
 import com.novo.drive.presentation.gallery.GalleryViewModel
 import com.novo.drive.presentation.home.HomeViewModel
-import com.novo.drive.presentation.iplusmessage.IplusMessageViewModel
 import com.novo.drive.presentation.music.IplusMusicPlayerViewModel
 import com.novo.drive.presentation.onboarding.OnboardingViewModel
 import com.novo.drive.presentation.note.NoteEditorViewModel
@@ -29,6 +28,7 @@ import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
 val sharedUiModule = module {
+    singleOf(::ShareFilePreparer)
     singleOf(::PreviewContentResolver)
     singleOf(::IplusFileClipboard)
     viewModelOf(::AppViewModel)
@@ -51,6 +51,4 @@ val sharedUiModule = module {
     viewModelOf(::IplusMusicPlayerViewModel)
     viewModelOf(::IplusVideoPlayerViewModel)
     viewModelOf(::StreamBridgeViewModel)
-    viewModelOf(::KunjoAuthViewModel)
-    viewModelOf(::IplusMessageViewModel)
 }

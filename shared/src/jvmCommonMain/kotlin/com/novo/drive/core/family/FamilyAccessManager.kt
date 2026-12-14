@@ -19,6 +19,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
@@ -139,6 +140,7 @@ class FamilyAccessManager(
         }
 
         val payload = NovoFamilyGrantPayload(
+            version = if (NativeSecurityBridge.isV6GrantSignature(signature)) 6 else 5,
             slotIndex = slotIndex,
             memberName = cleanName,
             apiId = credentials.apiId,
@@ -152,7 +154,7 @@ class FamilyAccessManager(
             issuedAtMs = now
         )
 
-        val pairingPin = "%06d".format(secureRandom.nextInt(1_000_000))
+        val pairingPin = "%06d".format(Locale.ROOT, secureRandom.nextInt(1_000_000))
         val encryptedInvite = encryptInvitePayload(json.encodeToString(payload), pairingPin)
 
         familyDao.upsert(
@@ -192,7 +194,7 @@ class FamilyAccessManager(
             else -> return AppResult.Failure(AppError.Unknown("Invalid Kunjo Family Invite QR or token."))
         }
         val pin = pairingPin.trim()
-        if (pin.length != 6 || !pin.all { it.isDigit() }) {
+        if (pin.length != 6 || !pin.all { it in '0'..'9' }) {
             return AppResult.Failure(AppError.Unknown("Enter the 6-digit pairing PIN from the Owner's screen."))
         }
         val decryptedJson = runCatching { decryptInvitePayload(body, pin) }.getOrNull()
@@ -200,6 +202,10 @@ class FamilyAccessManager(
 
         val payload = runCatching { json.decodeFromString<NovoFamilyGrantPayload>(decryptedJson) }.getOrNull()
             ?: return AppResult.Failure(AppError.Unknown("Invalid Family Invite format."))
+
+        if (payload.version !in 5..6) {
+            return AppResult.Failure(AppError.Unknown("Unsupported Family Invite version."))
+        }
 
         if (payload.slotIndex !in 1..NativeSecurityBridge.maxFamilyMembers()) {
             return AppResult.Failure(AppError.Unknown("Family slot exceeds 3-member protocol cap."))
@@ -215,6 +221,13 @@ class FamilyAccessManager(
         )
         if (!NativeSecurityBridge.verifyFamilyGrant(canonical, payload.grantSignature)) {
             return AppResult.Failure(AppError.Unknown("Cryptographic signature verification failed."))
+        }
+        if (payload.issuedAtMs <= 0L ||
+            System.currentTimeMillis() - payload.issuedAtMs > INVITE_PAIRING_WINDOW_MS
+        ) {
+            return AppResult.Failure(
+                AppError.Unknown("This Family Invite pairing code has expired. Ask the Owner to generate a new invite.")
+            )
         }
         if (payload.expiresAtMs > 0L && System.currentTimeMillis() > payload.expiresAtMs) {
             return AppResult.Failure(AppError.Unknown("This Family Invite has already expired."))
@@ -243,7 +256,7 @@ class FamilyAccessManager(
                 familyGrantSignature = payload.grantSignature,
                 familySubKeyBase64 = payload.subKeyBase64,
                 kunjoAccountType = "SUB",
-                kunjoCanUpload = false,
+                kunjoCanUpload = true,
                 transferConcurrency = 1
             )
         }
@@ -291,8 +304,10 @@ class FamilyAccessManager(
         val now = System.currentTimeMillis()
         familyDao.setRevoked(slotIndex, revoked = true, updatedAt = now)
         if (deleteRemoteChannel && member.channelChatId != 0L) {
-            channelRepository.deleteRemotely(member.channelChatId)
-            familyDao.deleteSlot(slotIndex)
+            when (val deleted = channelRepository.deleteRemotely(member.channelChatId)) {
+                is AppResult.Failure -> return deleted
+                is AppResult.Success -> familyDao.deleteSlot(slotIndex)
+            }
         }
         return AppResult.Success(Unit)
     }
@@ -324,14 +339,25 @@ class FamilyAccessManager(
     }
 
     private fun derivePinKey(pin: String, salt: ByteArray): SecretKeySpec {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, 32_768, 256)
-        val bytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        return SecretKeySpec(bytes, "AES")
+        val chars = pin.toCharArray()
+        val spec = PBEKeySpec(chars, salt, 32_768, 256)
+        val bytes = try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+            chars.fill('\u0000')
+        }
+        return try {
+            SecretKeySpec(bytes, "AES")
+        } finally {
+            NativeSecurityBridge.wipeByteArray(bytes)
+        }
     }
 
     companion object {
         const val INVITE_PREFIX = "KUNJO-FAM-V2:"
         const val LEGACY_INVITE_PREFIX = "NOVO-FAM-V5:"
+        const val INVITE_PAIRING_WINDOW_MS = 300_000L
     }
 }
 

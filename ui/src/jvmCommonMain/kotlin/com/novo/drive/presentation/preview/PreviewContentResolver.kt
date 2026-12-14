@@ -16,6 +16,8 @@ import com.novo.drive.core.dispatchers.DispatcherProvider
 import com.novo.drive.core.files.MimeTypes
 import com.novo.drive.core.media.ApkIconExtractor
 import com.novo.drive.core.media.MediaPart
+import com.novo.drive.core.media.ThumbnailBucket
+import com.novo.drive.core.media.ThumbnailModel
 import com.novo.drive.core.telegram.TelegramClient
 import com.novo.drive.core.telegram.TelegramDownloadEvent
 import com.novo.drive.data.local.dao.CacheDao
@@ -122,9 +124,9 @@ class PreviewContentResolver(
             }
         }
 
-        // Only small files are fetched on open, so browsing stays instant and a large transfer
-        // never starts unasked.
-        val autoFetchable = file.sizeBytes <= AUTO_PREVIEW_LIMIT &&
+        // Only files within the configured auto-preview size limit (0 = unlimited) are fetched
+        // automatically on open, so browsing stays instant and a huge transfer never starts unasked.
+        val autoFetchable = isWithinAutoPreviewLimit(file.sizeBytes, prefs.autoPreviewLimitMb) &&
                 (MimeTypes.isImage(file.mimeType) ||
                         MimeTypes.isText(file.mimeType) ||
                         MimeTypes.isApk(file.mimeType, file.name))
@@ -133,8 +135,13 @@ class PreviewContentResolver(
             return@flow
         }
 
+        val progressiveThumb = if (MimeTypes.isImage(file.mimeType)) {
+            ThumbnailModel(file.id, ThumbnailBucket.PREVIEW)
+        } else {
+            null
+        }
         val cached = fetchToCache(file) { transferred, total ->
-            emit(PreviewContent.DownloadProgress(transferred, total))
+            emit(PreviewContent.DownloadProgress(transferred, total, progressiveThumb))
         }
         if (cached == null) {
             emit(PreviewContent.Failed(Res.string.preview_fetch_failed))
@@ -149,7 +156,10 @@ class PreviewContentResolver(
         .flowOn(dispatchers.io)
 
     private fun fromLocal(file: DriveFile, path: String): PreviewContent = when {
-        MimeTypes.isImage(file.mimeType) -> PreviewContent.Image(File(path))
+        MimeTypes.isImage(file.mimeType) -> PreviewContent.Image(
+            model = File(path),
+            thumbnailModel = ThumbnailModel(file.id, ThumbnailBucket.PREVIEW)
+        )
         MimeTypes.isVideo(file.mimeType) -> PreviewContent.LocalMedia(path, isAudio = false)
         MimeTypes.isAudio(file.mimeType) -> PreviewContent.LocalMedia(path, isAudio = true)
         MimeTypes.isPdf(file.mimeType) -> PreviewContent.Pdf(path)
@@ -207,10 +217,25 @@ class PreviewContentResolver(
         onProgress: suspend (Long, Long) -> Unit
     ): File? {
         val previewDir = File(storagePaths.cacheDir, "previews").apply { mkdirs() }
-        val target = File(previewDir, "${file.id}-${file.name}")
+        val safeId = file.id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "id" }
+        val safeName = file.name
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .replace("..", "_")
+            .trim()
+            .ifBlank { "file" }
+        val target = File(previewDir, "$safeId-$safeName")
+        val previewDirCanon = runCatching { previewDir.canonicalFile.toPath().normalize() }.getOrNull()
+        val targetCanon = runCatching { target.canonicalFile.toPath().normalize() }.getOrNull()
+        if (previewDirCanon != null && targetCanon != null && !targetCanon.startsWith(previewDirCanon)) {
+            return null
+        }
         if (target.exists() && target.length() > 0) {
             cacheDao.touch(target.absolutePath, System.currentTimeMillis())
             return target
+        }
+
+        if (MimeTypes.isImage(file.mimeType)) {
+            onProgress(0L, file.sizeBytes.coerceAtLeast(0L))
         }
 
         var tdlibPath: String? = null
@@ -260,7 +285,13 @@ class PreviewContentResolver(
 
     companion object {
         private const val TAG = "PreviewContent"
-        private const val AUTO_PREVIEW_LIMIT = 10L * 1024 * 1024
+        private const val BYTES_PER_MB = 1024L * 1024L
         private const val TEXT_LIMIT = 256 * 1024
+
+        internal fun isWithinAutoPreviewLimit(sizeBytes: Long, limitMb: Int): Boolean {
+            if (limitMb <= 0) return true
+            val limitBytes = limitMb.toLong() * BYTES_PER_MB
+            return sizeBytes <= limitBytes
+        }
     }
 }

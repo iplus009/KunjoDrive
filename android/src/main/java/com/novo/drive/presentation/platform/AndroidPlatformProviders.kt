@@ -1,7 +1,10 @@
 package com.novo.drive.presentation.platform
 
+import android.Manifest
 import android.app.Activity
+import android.os.Build
 import android.os.Environment
+import android.provider.OpenableColumns
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -12,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +48,7 @@ import com.novo.drive.presentation.components.LocalFolderItem
 import com.novo.drive.presentation.player.IplusPlayerActivity
 import com.novo.drive.presentation.theme.IplusDriveTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import java.io.File
@@ -91,17 +96,27 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
     }
 
     val fileCallback = remember { CallbackHolder<PickResult>() }
+    val pickerScope = rememberCoroutineScope()
     val fileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val path = uri?.let { DocumentTreePaths.documentToFilePath(context, it) }
-        fileCallback.fire(
-            when {
-                uri == null -> PickResult.Canceled
-                path == null -> PickResult.Unreadable
-                else -> PickResult.Picked(path)
+        if (uri == null) {
+            fileCallback.fire(PickResult.Canceled)
+            return@rememberLauncherForActivityResult
+        }
+        pickerScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                val direct = DocumentTreePaths.documentToFilePath(context, uri)
+                if (direct != null && File(direct).canRead()) {
+                    direct
+                } else {
+                    stagePickedDocument(context, uri)
+                }
             }
-        )
+            fileCallback.fire(
+                if (resolved == null) PickResult.Unreadable else PickResult.Picked(resolved)
+            )
+        }
     }
     val filePicker = remember {
         FilePicker { onPicked ->
@@ -205,7 +220,14 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
     ) { permissionCallback.fire(Unit) }
     val permissionRequester = remember {
         PermissionRequester { permissions, onDone ->
-            val manifest = permissions.mapNotNull { it.manifestPermission }
+            val manifest = buildSet {
+                permissions.mapNotNullTo(this) { it.manifestPermission }
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                    Manifest.permission.READ_EXTERNAL_STORAGE in this
+                ) {
+                    add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                }
+            }.toList()
             if (manifest.isEmpty()) {
                 onDone()
             } else {
@@ -271,7 +293,11 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
         content()
 
         activeFolderPickerCallback?.let { callback ->
-            IplusDriveTheme(darkTheme = darkTheme, dynamicColor = prefs.dynamicColor) {
+            IplusDriveTheme(
+                appTheme = prefs.theme,
+                darkTheme = darkTheme,
+                dynamicColor = prefs.dynamicColor
+            ) {
                 FileSystemFolderPickerDialog(
                     rootPath = externalStorageRoot,
                     listSubfolders = { path ->
@@ -312,3 +338,30 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
         }
     }
 }
+
+private fun stagePickedDocument(context: android.content.Context, uri: Uri): String? = runCatching {
+    val name = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "picked_file"
+    val safeName = com.novo.drive.core.files.FileNameUtils.sanitize(name)
+    val dir = File(context.cacheDir, "picked").apply { mkdirs() }
+    val target = File(dir, "${System.nanoTime()}_$safeName")
+    val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+        target.outputStream().buffered().use { output -> input.copyTo(output) }
+        true
+    } ?: false
+    if (!copied) {
+        target.delete()
+        null
+    } else {
+        target.absolutePath
+    }
+}.getOrNull()

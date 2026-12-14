@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Delete
@@ -96,6 +97,7 @@ import com.novo.drive.resources.channels_delete_title
 import com.novo.drive.resources.channels_drive_actions
 import com.novo.drive.resources.channels_drive_name
 import com.novo.drive.resources.channels_look_drives
+import com.novo.drive.resources.channels_merge_into_another
 import com.novo.drive.resources.channels_new_drive
 import com.novo.drive.resources.channels_no_drives_yet
 import com.novo.drive.resources.channels_open_drive
@@ -117,16 +119,45 @@ fun ChannelsScreen(
     viewModel: ChannelsViewModel = koinViewModel()
 ) {
     val channels by viewModel.channels.collectAsStateWithLifecycle()
+    val pendingMerges by viewModel.pendingMerges.collectAsStateWithLifecycle()
+    val mergeProgress by viewModel.mergeProgress.collectAsStateWithLifecycle()
     val working by viewModel.working.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCreate by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DriveChannel?>(null) }
+    var mergeSource by remember { mutableStateOf<DriveChannel?>(null) }
     var deleteTarget by remember { mutableStateOf<DriveChannel?>(null) }
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
 
     working?.let { BlockingProgressDialog(message = it.resolve()) }
+
+    mergeProgress?.let { progress ->
+        MergeProgressDialog(
+            progress = progress,
+            onCancel = viewModel::cancelMerge,
+            onRetry = { src, dst -> viewModel.mergeChannel(src, dst, deleteSourceAfterMerge = false) },
+            onDismiss = viewModel::dismissMergeProgress
+        )
+    }
+
+    mergeSource?.let { source ->
+        val defaultTarget = channels.firstOrNull { it.chatId != source.chatId && it.isActive }?.chatId
+            ?: channels.firstOrNull { it.chatId != source.chatId }?.chatId
+        MergeChannelDialog(
+            channels = channels,
+            initialSourceChatId = source.chatId,
+            initialTargetChatId = defaultTarget,
+            pendingMerges = pendingMerges,
+            allowSourceSelection = false,
+            onConfirm = { src, dst, deleteSource ->
+                mergeSource = null
+                viewModel.mergeChannel(src, dst, deleteSource)
+            },
+            onDismiss = { mergeSource = null }
+        )
+    }
 
     if (showCreate) {
         ChannelNameDialog(
@@ -232,12 +263,29 @@ fun ChannelsScreen(
             contentPadding = padding.add(horizontal = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            pendingMerges.firstOrNull()?.let { pending ->
+                item(key = "pending-merge-${pending.sourceChatId}-${pending.targetChatId}") {
+                    PendingMergeBanner(
+                        pending = pending,
+                        channels = channels,
+                        onResume = {
+                            viewModel.mergeChannel(
+                                sourceChatId = pending.sourceChatId,
+                                targetChatId = pending.targetChatId,
+                                deleteSourceAfterMerge = false
+                            )
+                        }
+                    )
+                }
+            }
             itemsIndexed(channels, key = { _, it -> it.chatId }) { index, channel ->
                 ChannelRow(
                     channel = channel,
                     onOpen = { viewModel.switchTo(channel.chatId) },
                     onRename = { renameTarget = channel },
+                    onMerge = { mergeSource = channel },
                     onDelete = { deleteTarget = channel },
+                    canMerge = channels.size > 1,
                     canDelete = channels.size > 1,
                     actionsFocusable = keyboard.current == index,
                     modifier = Modifier
@@ -261,7 +309,9 @@ private fun ChannelRow(
     channel: DriveChannel,
     onOpen: () -> Unit,
     onRename: () -> Unit,
+    onMerge: () -> Unit,
     onDelete: () -> Unit,
+    canMerge: Boolean,
     canDelete: Boolean,
     actionsFocusable: Boolean,
     modifier: Modifier = Modifier
@@ -340,6 +390,17 @@ private fun ChannelRow(
                     onClick = {
                         showMenu = false
                         onRename()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.channels_merge_into_another)) },
+                    leadingIcon = {
+                        Icon(Icons.AutoMirrored.Filled.CallMerge, contentDescription = null)
+                    },
+                    enabled = canMerge,
+                    onClick = {
+                        showMenu = false
+                        onMerge()
                     }
                 )
                 DropdownMenuItem(

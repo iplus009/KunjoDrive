@@ -67,6 +67,7 @@ import com.novo.drive.presentation.components.keyboardCollectionItem
 import com.novo.drive.presentation.components.liftedTopAppBarColors
 import com.novo.drive.presentation.components.rememberDragSelect
 import com.novo.drive.presentation.components.rememberKeyboardCollection
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.components.rememberToolbarLift
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_back
@@ -246,7 +247,11 @@ fun TrashScreen(
                 .fillMaxSize()
                 .keyboardCollection(keyboard, state.rows.size, shortcuts)
                 .then(dragSelect),
-            contentPadding = padding.add(horizontal = 12.dp, top = 12.dp, bottom = 12.dp)
+            contentPadding = padding.add(
+                horizontal = CraftSpacing.ItemGap,
+                top = CraftSpacing.ItemGap,
+                bottom = CraftSpacing.ItemGap
+            )
         ) {
             itemsIndexed(
                 state.rows,
@@ -261,7 +266,7 @@ fun TrashScreen(
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
                         .fillMaxWidth()
-                        .padding(start = (row.depth * 20).dp)
+                        .padding(start = CraftSpacing.Lg * row.depth)
                         .clip(MaterialTheme.shapes.large)
                         .background(
                             if (selected) MaterialTheme.colorScheme.secondaryContainer
@@ -301,7 +306,7 @@ fun TrashScreen(
                                 if (row.selectable) viewModel.toggleSelection(item.id)
                             }
                         )
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = CraftSpacing.ItemGap, vertical = CraftSpacing.ItemGap),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     when (item) {
@@ -319,7 +324,7 @@ fun TrashScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(CraftSpacing.Md))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = item.name,

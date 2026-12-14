@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -200,6 +201,19 @@ class TrashViewModel(
         val total = fileIds.size + folderIds.size
         clearSelection()
         viewModelScope.launch {
+            val prefs = settingsRepository.preferences.first()
+            if (prefs.kunjoAccountType == "SUB") {
+                _messages.tryEmit(
+                    UiText.Plain(
+                        com.novo.drive.core.common.bi(
+                            "Permanently deleting items is not permitted on a sub-account.",
+                            "সাব-অ্যাকাউন্টে ফাইল স্থায়ীভাবে মুছে ফেলার অনুমতি নেই",
+                            prefs.language
+                        )
+                    )
+                )
+                return@launch
+            }
             working.value = UiText.PluralResource(Res.plurals.trash_deleting_items, total, total)
             var failed = 0
             var lastError: UiText? = null
@@ -232,6 +246,19 @@ class TrashViewModel(
 
     fun emptyTrash() {
         viewModelScope.launch {
+            val prefs = settingsRepository.preferences.first()
+            if (prefs.kunjoAccountType == "SUB") {
+                _messages.tryEmit(
+                    UiText.Plain(
+                        com.novo.drive.core.common.bi(
+                            "Emptying Trash is not permitted on a sub-account.",
+                            "সাব-অ্যাকাউন্টে ট্র্যাশ খালি করার অনুমতি নেই",
+                            prefs.language
+                        )
+                    )
+                )
+                return@launch
+            }
             working.value = UiText.Resource(Res.string.trash_emptying)
             val result = withContext(NonCancellable) { trashRepository.emptyTrash() }
             working.value = null

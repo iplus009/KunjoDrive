@@ -4,7 +4,6 @@ import com.novo.drive.domain.model.Country
 import com.novo.drive.domain.model.LinkMetadata
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 
 /** No TDLib types cross this boundary. */
 interface TelegramClient {
@@ -81,9 +80,6 @@ interface TelegramClient {
 
     suspend fun reconnect()
 
-    /** Sends a plain text message directly over MTProto/TDLib. */
-    suspend fun sendTextMessage(chatId: Long, text: String): Long?
-
     /**
      * Finds the channel again by its marker after a local wipe, creating one only when none exists.
      */
@@ -147,43 +143,4 @@ interface TelegramClient {
     suspend fun openChat(chatId: Long)
 
     suspend fun closeChat(chatId: Long)
-
-    /**
-     * Creates (or retrieves) a private DewanGram chat with a user by their Telegram user ID.
-     * DewanGram stores Telegram user IDs directly as chat identifiers, so this method is needed
-     * to resolve a [userId] → [chatId] before sending messages.
-     *
-     * @return the Telegram chatId for the private chat. Throws on failure.
-     */
-    suspend fun createPrivateChat(userId: Long): Long
-
-    /**
-     * Resolves a private Telegram chat by public [username] when [createPrivateChat] cannot open
-     * an uncached user ID directly. If [expectedUserId] is positive, verifies the resolved peer matches.
-     */
-    suspend fun resolvePrivateChatByUsername(username: String, expectedUserId: Long = 0L): Long? = null
-
-    /** Emits incoming (non-outgoing, non-channel) DM and group messages received via TDLib. */
-    fun incomingMessages(): Flow<IncomingTelegramMessage> = emptyFlow()
-
-    /** Creates a real Telegram supergroup for DewanGram and generates an invite link. */
-    suspend fun createDewangramGroup(title: String, username: String? = null): TelegramGroupInfo? = null
-
-    suspend fun addChatMember(chatId: Long, userId: Long): Boolean = false
-
-    suspend fun removeChatMember(chatId: Long, userId: Long): Boolean = false
-
-    suspend fun setGroupAdminRole(chatId: Long, userId: Long, isAdmin: Boolean): Boolean = false
-
-    suspend fun updateGroupTitle(chatId: Long, title: String): Boolean = false
-
-    suspend fun updateGroupUsername(chatId: Long, username: String?): Boolean = false
-
-    suspend fun setGroupReadOnly(chatId: Long, readOnly: Boolean): Boolean = false
-
-    suspend fun fetchGroupMembers(chatId: Long): List<TelegramGroupMember> = emptyList()
-
-    suspend fun joinGroupByInviteOrUsername(linkOrUsername: String): TelegramGroupInfo? = null
-
-    suspend fun leaveOrDeleteGroup(chatId: Long): Boolean = false
 }

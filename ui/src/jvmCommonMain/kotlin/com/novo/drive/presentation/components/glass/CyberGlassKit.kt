@@ -5,7 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,183 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.novo.drive.domain.model.AppTheme
 import com.novo.drive.presentation.theme.IplusTheme
 import kotlin.math.cos
 import kotlin.math.sin
-
-// --- 1. Liquid Glass Floating Navigation Bar (Reference Image 1) ---
-
-data class GlassNavItem(
-    val id: String,
-    val label: String,
-    val icon: ImageVector,
-    val selectedIcon: ImageVector = icon,
-    val badgeCount: Int = 0
-)
-
-@Composable
-fun LiquidGlassNavBar(
-    items: List<GlassNavItem>,
-    selectedId: String,
-    onItemSelected: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    topActionLabel: String? = null,
-    topActionIcon: ImageVector = Icons.Filled.Upload,
-    onTopActionClick: (() -> Unit)? = null
-) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Optional Top Floating Action Pill (e.g. [+ Upload] or [📷 Capture] from Image 1)
-        if (topActionLabel != null && onTopActionClick != null) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        brush = Brush.verticalGradient(
-                            listOf(Color(0xFF1E2838).copy(alpha = 0.85f), Color(0xFF0F1522).copy(alpha = 0.92f))
-                        )
-                    )
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.08f))
-                        ),
-                        shape = RoundedCornerShape(20.dp)
-                    )
-                    .clickable(role = Role.Button, onClick = onTopActionClick)
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val topActionColor = if (IplusTheme.palette.theme == com.novo.drive.domain.model.AppTheme.LIGHT) Color(0xFF0F172A) else Color.White
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = topActionIcon,
-                        contentDescription = topActionLabel,
-                        tint = topActionColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = topActionLabel,
-                        color = topActionColor,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-
-        // Main Floating Glass Navigation Bar (Image 1)
-        Box(
-            modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 6.dp)
-                .fillMaxWidth()
-                .height(68.dp)
-                // Subtle ambient backlight (neon green/cyan glow behind bar)
-                .background(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF00E676).copy(alpha = 0.18f), Color.Transparent),
-                        radius = 350f
-                    ),
-                    shape = RoundedCornerShape(36.dp)
-                )
-                // Outer Frosted Glass Container
-                .clip(RoundedCornerShape(36.dp))
-                .background(
-                    brush = Brush.verticalGradient(
-                        listOf(Color(0xFF1A2333).copy(alpha = 0.88f), Color(0xFF0B101C).copy(alpha = 0.95f))
-                    )
-                )
-                .border(
-                    width = 1.2.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.40f), Color.White.copy(alpha = 0.05f))
-                    ),
-                    shape = RoundedCornerShape(36.dp)
-                )
-                .padding(6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                items.forEach { item ->
-                    val isSelected = item.id == selectedId
-                    val animatedAlpha by animateFloatAsState(
-                        targetValue = if (isSelected) 1f else 0.55f,
-                        animationSpec = tween(durationMillis = 250)
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(28.dp))
-                            .then(
-                                if (isSelected) {
-                                    Modifier
-                                        .background(
-                                            brush = Brush.verticalGradient(
-                                                listOf(
-                                                    Color.White.copy(alpha = 0.16f),
-                                                    Color.White.copy(alpha = 0.04f)
-                                                )
-                                            )
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            brush = Brush.verticalGradient(
-                                                listOf(
-                                                    Color.White.copy(alpha = 0.50f),
-                                                    Color.White.copy(alpha = 0.10f)
-                                                )
-                                            ),
-                                            shape = RoundedCornerShape(28.dp)
-                                        )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = { onItemSelected(item.id) }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isSelected) item.selectedIcon else item.icon,
-                                contentDescription = item.label,
-                                tint = if (isSelected) Color.White else Color.White.copy(alpha = animatedAlpha),
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = item.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) Color.White else Color.White.copy(alpha = animatedAlpha)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 // --- 2. Liquid Glass Icon Button (Reference Image 2) ---
 
@@ -335,6 +159,7 @@ fun LiquidGlassSearchBar(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(textColor),
                     textStyle = androidx.compose.ui.text.TextStyle(
                         color = textColor,
                         fontSize = 14.sp
@@ -346,7 +171,7 @@ fun LiquidGlassSearchBar(
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "Clear search",
-                    tint = Color.White.copy(alpha = 0.80f),
+                    tint = iconColor,
                     modifier = Modifier
                         .size(20.dp)
                         .clickable(role = Role.Button) { onQueryChange("") }
@@ -355,7 +180,7 @@ fun LiquidGlassSearchBar(
                 Icon(
                     imageVector = Icons.Filled.Mic,
                     contentDescription = "Mic",
-                    tint = Color.White.copy(alpha = 0.70f),
+                    tint = iconColor,
                     modifier = Modifier
                         .size(20.dp)
                         .clickable(role = Role.Button, onClick = onMicClick)
@@ -378,6 +203,7 @@ fun LiquidGlassSwitch(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
     )
 
+    val palette = IplusTheme.palette
     Box(
         modifier = modifier
             .width(52.dp)
@@ -386,7 +212,7 @@ fun LiquidGlassSwitch(
             .background(
                 brush = if (checked) {
                     Brush.horizontalGradient(
-                        listOf(Color(0xFF00E5FF).copy(alpha = 0.85f), Color(0xFF00B0FF).copy(alpha = 0.90f))
+                        listOf(palette.accentPrimary.copy(alpha = 0.85f), palette.accentSecondary.copy(alpha = 0.90f))
                     )
                 } else {
                     Brush.verticalGradient(
@@ -398,7 +224,7 @@ fun LiquidGlassSwitch(
                 width = 1.dp,
                 brush = Brush.verticalGradient(
                     listOf(
-                        if (checked) Color(0xFF84FFFF) else Color.White.copy(alpha = 0.35f),
+                        if (checked) palette.accentPrimary else Color.White.copy(alpha = 0.35f),
                         Color.White.copy(alpha = 0.05f)
                     )
                 ),
@@ -431,14 +257,15 @@ fun LiquidGlassRingGauge(
     modifier: Modifier = Modifier,
     size: Dp = 110.dp,
     strokeWidth: Dp = 10.dp,
-    glowColor: Color = Color(0xFF00E5FF),
+    glowColor: Color = IplusTheme.palette.accentPrimary,
     label: String = "${(percentage * 100).toInt()}%"
 ) {
+    val palette = IplusTheme.palette
     val animatedProgress by animateFloatAsState(
         targetValue = percentage.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 1000, easing = FastOutSlowInEasing)
     )
-    val isLight = IplusTheme.palette.theme == com.novo.drive.domain.model.AppTheme.LIGHT
+    val isLight = palette.theme == com.novo.drive.domain.model.AppTheme.LIGHT
 
     Box(
         modifier = modifier.size(size),
@@ -461,12 +288,12 @@ fun LiquidGlassRingGauge(
                 style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
 
-            // Glowing cyan active progress arc
+            // Active progress arc
             drawArc(
                 brush = Brush.sweepGradient(
                     colors = listOf(
                         glowColor.copy(alpha = 0.70f),
-                        Color(0xFF00E676),
+                        palette.accentSecondary,
                         glowColor
                     )
                 ),
@@ -506,7 +333,7 @@ fun LiquidGlassSpinner(
     modifier: Modifier = Modifier,
     size: Dp = 38.dp,
     dotCount: Int = 8,
-    activeColor: Color = Color(0xFF00E5FF)
+    activeColor: Color = IplusTheme.palette.accentPrimary
 ) {
     val infiniteTransition = rememberInfiniteTransition()
     val rotation by infiniteTransition.animateFloat(

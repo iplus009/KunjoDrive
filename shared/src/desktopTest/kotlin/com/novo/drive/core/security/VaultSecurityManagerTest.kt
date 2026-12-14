@@ -97,4 +97,63 @@ class VaultSecurityManagerTest {
         assertTrue(m.isDecoyPinConfigured())
         assertEquals(PinVerificationResult.DecoySuccess, m.verifyPin("9753"))
     }
+
+    @Test
+    fun `setupPin rejects master PIN colliding with existing decoy PIN`() = runBlocking {
+        val m = manager()
+        assertTrue(m.setupPin("2580"))
+        assertTrue(m.setupDecoyPin("9753"))
+
+        // Changing master PIN to match the existing decoy PIN must fail
+        assertFalse(m.setupPin("9753"))
+        assertEquals(PinVerificationResult.Success, m.verifyPin("2580"))
+        assertEquals(PinVerificationResult.DecoySuccess, m.verifyPin("9753"))
+    }
+
+    @Test
+    fun `lockout cannot be bypassed by advancing wall clock`() = runBlocking {
+        var mono = 10_000L
+        var wall = 1_700_000_000_000L
+        val m = manager().apply {
+            monoTimeMs = { mono }
+            wallTimeMs = { wall }
+        }
+        assertTrue(m.setupPin("2580"))
+
+        repeat(VaultSecurityManager.MAX_ATTEMPTS) {
+            m.verifyPin("0000")
+        }
+        assertTrue(m.isLockedOut())
+
+        // User advances wall clock by 1 hour, but monotonic clock only moved 5 seconds
+        wall += 3_600_000L
+        mono += 5_000L
+        assertTrue(m.isLockedOut())
+        assertTrue(m.verifyPin("2580") is PinVerificationResult.LockedOut)
+
+        // Once monotonic lockout expires too, master PIN succeeds again
+        mono += VaultSecurityManager.LOCKOUT_DURATION_MS
+        assertFalse(m.isLockedOut())
+        assertEquals(PinVerificationResult.Success, m.verifyPin("2580"))
+    }
+
+    @Test
+    fun `negative monotonic clock never causes false lockout`() = runBlocking {
+        var mono = -5_000_000L
+        val wall = 1_700_000_000_000L
+        val m = manager().apply {
+            monoTimeMs = { mono }
+            wallTimeMs = { wall }
+        }
+        assertTrue(m.setupPin("2580"))
+        assertFalse(m.isLockedOut())
+        assertEquals(0, m.remainingLockoutSeconds())
+        assertEquals(PinVerificationResult.Success, m.verifyPin("2580"))
+
+        repeat(VaultSecurityManager.MAX_ATTEMPTS) { m.verifyPin("0000") }
+        assertTrue(m.isLockedOut())
+        m.resetLockout()
+        assertFalse(m.isLockedOut())
+        assertEquals(PinVerificationResult.Success, m.verifyPin("2580"))
+    }
 }

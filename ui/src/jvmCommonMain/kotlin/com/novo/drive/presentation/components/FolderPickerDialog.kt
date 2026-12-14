@@ -71,8 +71,8 @@ fun FolderPickerDialog(
         modifier = Modifier.backspaceUp(currentId?.let { id -> { currentId = parentOf(id) } }),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (currentId != null) {
-                    IconButton(onClick = { currentId = parentOf(currentId!!) }) {
+                currentId?.let { id ->
+                    IconButton(onClick = { currentId = parentOf(id) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_one_level)

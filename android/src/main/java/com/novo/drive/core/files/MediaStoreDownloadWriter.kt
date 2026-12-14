@@ -34,6 +34,39 @@ class MediaStoreDownloadWriter(
             writeDirectly(fileName, folderPath, body)
         }
 
+    override fun moveFrom(
+        source: File,
+        fileName: String,
+        mimeType: String,
+        folderPath: String?
+    ): String? {
+        if (!source.isFile) return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val saved = writeThroughMediaStore(fileName, mimeType, folderPath) { output ->
+                source.inputStream().buffered().use { input -> input.copyTo(output) }
+            }
+            if (saved != null) source.delete()
+            return saved
+        }
+        val target = resolveDirectTarget(fileName, folderPath) ?: return null
+        if (source.renameTo(target)) {
+            return target.absolutePath
+        }
+        return runCatching {
+            source.inputStream().buffered().use { input ->
+                target.outputStream().buffered().use { output ->
+                    input.copyTo(output)
+                }
+            }
+            source.delete()
+            target.absolutePath
+        }.getOrElse {
+            SafeLog.w(TAG, "Download move failed", it)
+            target.delete()
+            null
+        }
+    }
+
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun writeThroughMediaStore(
         fileName: String,
@@ -86,15 +119,7 @@ class MediaStoreDownloadWriter(
         folderPath: String?,
         body: (OutputStream) -> Unit
     ): String? {
-        val root = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            FOLDER_NAME
-        )
-        val directory = folderPath?.takeIf { it.isNotBlank() }?.let { File(root, it) } ?: root
-        if (!directory.exists() && !directory.mkdirs()) return null
-
-        val existingNames = directory.list()?.toSet().orEmpty()
-        val target = File(directory, FileNameUtils.uniqueName(fileName) { it in existingNames })
+        val target = resolveDirectTarget(fileName, folderPath) ?: return null
         return runCatching {
             target.outputStream().buffered().use(body)
             target.absolutePath
@@ -103,6 +128,18 @@ class MediaStoreDownloadWriter(
             target.delete()
             null
         }
+    }
+
+    private fun resolveDirectTarget(fileName: String, folderPath: String?): File? {
+        val root = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            FOLDER_NAME
+        )
+        val directory = folderPath?.takeIf { it.isNotBlank() }?.let { File(root, it) } ?: root
+        if (!directory.exists() && !directory.mkdirs()) return null
+
+        val existingNames = directory.list()?.toSet().orEmpty()
+        return File(directory, FileNameUtils.uniqueName(fileName) { it in existingNames })
     }
 
     private fun relativePath(folderPath: String?): String {

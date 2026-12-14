@@ -15,8 +15,6 @@ class KunjoBridgeImpl(
     customStorageBridge: StorageBridge? = null
 ) : KunjoBridge {
 
-    private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
     override val transfer: TransferBridge = customTransferBridge ?: DefaultTransferBridge()
     override val media: MediaBridge = customMediaBridge ?: DefaultMediaBridge()
     override val security: SecurityBridge = customSecurityBridge ?: DefaultSecurityBridge()
@@ -36,6 +34,10 @@ class KunjoBridgeImpl(
     }
 
     private class DefaultMediaBridge : MediaBridge {
+        private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val queueCursor = AudioQueueCursor(wrapManualSkip = true)
+        private val sleepTimer = SleepTimerController()
+
         private val _current = MutableStateFlow<AudioPlaybackState?>(null)
         override val currentAudio: StateFlow<AudioPlaybackState?> = _current.asStateFlow()
 
@@ -63,23 +65,44 @@ class KunjoBridgeImpl(
         private val _queue = MutableStateFlow<List<AudioTrackItem>>(emptyList())
         override val queue: StateFlow<List<AudioTrackItem>> = _queue.asStateFlow()
 
+        override val sleepTimerRemainingMs: StateFlow<Long> = sleepTimer.remainingMs
+
+        private var playbackVolume: Float = 1.0f
+
         override fun playAudio(fileId: String, title: String, artist: String?, streamUri: String?) {
+            val queued = _queue.value.firstOrNull { it.fileId == fileId }
             _current.value = AudioPlaybackState(
                 fileId = fileId,
                 title = title,
-                artist = artist,
+                artist = artist ?: queued?.artist,
                 durationMs = 0L,
                 currentPositionMs = 0L,
                 isPlaying = true,
-                streamUri = streamUri
+                streamUri = streamUri ?: queued?.streamUri,
+                sizeBytes = queued?.sizeBytes ?: 0L
             )
             _miniVisible.value = true
         }
 
         override fun playQueue(items: List<AudioTrackItem>, startIndex: Int) {
             _queue.value = items
+            queueCursor.setQueue(items, startIndex)
             val track = items.getOrNull(startIndex) ?: return
-            playAudio(track.fileId, track.title, track.artist)
+            playTrack(track)
+        }
+
+        private fun playTrack(track: AudioTrackItem) {
+            _current.value = AudioPlaybackState(
+                fileId = track.fileId,
+                title = track.title,
+                artist = track.artist,
+                durationMs = 0L,
+                currentPositionMs = 0L,
+                isPlaying = true,
+                streamUri = track.streamUri,
+                sizeBytes = track.sizeBytes
+            )
+            _miniVisible.value = true
         }
 
         override fun pauseAudio() {
@@ -91,10 +114,11 @@ class KunjoBridgeImpl(
         }
 
         override fun seekAudio(positionMs: Long) {
-            _current.value = _current.value?.copy(currentPositionMs = positionMs)
+            _current.value = _current.value?.copy(currentPositionMs = positionMs.coerceAtLeast(0L))
         }
 
         override fun stopAudio() {
+            sleepTimer.cancel { playbackVolume = it }
             _current.value = null
             _miniVisible.value = false
         }
@@ -102,35 +126,43 @@ class KunjoBridgeImpl(
         override fun skipNext() {
             val q = _queue.value
             val cur = _current.value ?: return
-            val idx = q.indexOfFirst { it.fileId == cur.fileId }
-            if (idx != -1 && q.isNotEmpty()) {
-                val nextIdx = (idx + 1) % q.size
-                val next = q[nextIdx]
-                playAudio(next.fileId, next.title, next.artist)
+            when (val outcome = queueCursor.next(cur.fileId, fromTrackEnd = false)) {
+                is AudioQueueCursor.NextOutcome.PlayTrack -> {
+                    q.getOrNull(outcome.index)?.let { playTrack(it) }
+                }
+                AudioQueueCursor.NextOutcome.ReplayCurrent -> seekAudio(0L)
+                AudioQueueCursor.NextOutcome.StopAtEnd -> {
+                    _current.value = cur.copy(isPlaying = false, currentPositionMs = 0L)
+                }
+                null -> Unit
             }
         }
 
         override fun skipPrevious() {
             val q = _queue.value
             val cur = _current.value ?: return
-            val idx = q.indexOfFirst { it.fileId == cur.fileId }
-            if (idx != -1 && q.isNotEmpty()) {
-                val prevIdx = (idx - 1 + q.size) % q.size
-                val prev = q[prevIdx]
-                playAudio(prev.fileId, prev.title, prev.artist)
-            }
+            val prevIdx = queueCursor.previousIndex(cur.fileId) ?: return
+            q.getOrNull(prevIdx)?.let { playTrack(it) }
         }
 
         override fun toggleShuffle() {
-            _shuffle.value = !_shuffle.value
+            val next = !_shuffle.value
+            _shuffle.value = next
+            queueCursor.setShuffle(next, _current.value?.fileId)
         }
 
         override fun cycleRepeatMode() {
-            _repeat.value = (_repeat.value + 1) % 3
+            val next = (_repeat.value + 1) % 3
+            _repeat.value = next
+            queueCursor.setRepeatMode(next)
         }
 
         override fun setAudioBoost(multiplier: Float) {
             _boost.value = multiplier.coerceIn(1.0f, 2.0f)
+        }
+
+        override fun setPlaybackVolume(volume: Float) {
+            playbackVolume = volume.coerceIn(0f, 1f)
         }
 
         override fun applyEqualizerPreset(presetIndex: Int) {
@@ -139,6 +171,15 @@ class KunjoBridgeImpl(
 
         override fun setPlaybackSpeed(speed: Float) {
             _speed.value = speed.coerceIn(0.25f, 3.0f)
+        }
+
+        override fun setSleepTimer(minutes: Int) {
+            sleepTimer.start(
+                minutes = minutes,
+                scope = engineScope,
+                onSetVolume = { setPlaybackVolume(it) },
+                onComplete = { pauseAudio() }
+            )
         }
 
         override fun hideMiniPlayer() {

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -133,10 +134,9 @@ fun StreamBridgeScreen(
 ) {
     val status by viewModel.status.collectAsStateWithLifecycle()
     val palette = LocalIplusPalette.current
-    val isLight = palette.theme == AppTheme.LIGHT
     val isBn = com.novo.drive.presentation.common.isBengaliUi()
-    val primaryText = if (isLight) Color(0xFF0F172A) else Color.White
-    val secondaryText = if (isLight) Color(0xFF475569) else Color.White.copy(alpha = 0.68f)
+    val primaryText = MaterialTheme.colorScheme.onBackground
+    val secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
     val clipboard = LocalClipboardManager.current
 
     val snackbarHostState = remember { SnackbarHostState() }

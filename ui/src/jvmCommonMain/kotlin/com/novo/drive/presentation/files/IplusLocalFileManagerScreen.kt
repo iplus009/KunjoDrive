@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,7 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
@@ -81,6 +83,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.unit.sp
+import com.novo.drive.core.bridge.AudioTrackItem
+import com.novo.drive.core.bridge.KunjoBridge
 import com.novo.drive.core.common.AppResult
 import com.novo.drive.domain.model.AppTheme
 import com.novo.drive.domain.model.FileCategory
@@ -90,8 +94,12 @@ import com.novo.drive.domain.repository.TransferRepository
 import com.novo.drive.presentation.common.AppBackHandler
 import com.novo.drive.presentation.components.ConfirmDialog
 import com.novo.drive.presentation.components.EmptyState
+import com.novo.drive.presentation.components.craft.CraftCard
+import com.novo.drive.presentation.components.craft.CraftRadius
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.components.iconFor
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
 import com.novo.drive.presentation.platform.LocalFileOpener
 import com.novo.drive.presentation.theme.LocalIplusPalette
 import java.io.File
@@ -115,20 +123,93 @@ data class LocalClipboard(
 @Composable
 fun IplusLocalFileManagerScreen(
     onBack: () -> Unit,
+    onOpenMusicPlayer: () -> Unit = {},
     fileRepository: FileRepository = koinInject(),
     transferRepository: TransferRepository = koinInject(),
-    settingsRepository: SettingsRepository = koinInject()
+    settingsRepository: SettingsRepository = koinInject(),
+    kunjoBridge: KunjoBridge = koinInject()
 ) {
     val palette = LocalIplusPalette.current
     val fileOpener = LocalFileOpener.current
     val isLight = palette.theme == AppTheme.LIGHT
-    val primaryText = if (isLight) Color(0xFF0F172A) else Color.White
+    val primaryText = MaterialTheme.colorScheme.onBackground
     val secondaryText = primaryText.copy(alpha = 0.65f)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val roots = remember { LocalFileOperations.getStorageRoots() }
-    var currentDirectory by remember { mutableStateOf(roots.firstOrNull() ?: File("/")) }
+    // Storage permission gate — Android 11+ needs MANAGE_EXTERNAL_STORAGE
+    val storageAccessGranted = rememberStorageAccessGranted()
+    val openStorageSettings = openAllFilesAccessSettings()
+    val isBn = com.novo.drive.presentation.common.isBengaliUi()
+
+    if (!storageAccessGranted) {
+        AppBackHandler(enabled = true) { onBack() }
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (isBn) "ডিভাইস ফাইল ম্যানেজার" else "Device File Manager",
+                            fontWeight = FontWeight.Bold,
+                            color = primaryText,
+                            fontSize = 17.sp
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = primaryText
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Storage,
+                    contentDescription = null,
+                    modifier = Modifier.size(64.dp),
+                    tint = secondaryText
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = if (isBn) "স্টোরেজ অ্যাক্সেস প্রয়োজন" else "Storage Access Required",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = primaryText
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (isBn) {
+                        "লোকাল ফাইল ম্যানেজার ব্যবহার করতে 'সব ফাইলে অ্যাক্সেস' অনুমতি দিন।"
+                    } else {
+                        "Grant 'All files access' permission to use the local file manager."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = secondaryText
+                )
+                Spacer(Modifier.height(24.dp))
+                Button(onClick = openStorageSettings) {
+                    Text(if (isBn) "অনুমতি দিন" else "Grant Permission")
+                }
+            }
+        }
+        return
+    }
+
+    val roots = remember(storageAccessGranted) { LocalFileOperations.getStorageRoots() }
+    var currentDirectory by remember(storageAccessGranted) { mutableStateOf(roots.firstOrNull() ?: File("/")) }
     var items by remember { mutableStateOf<List<LocalStorageItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
@@ -159,7 +240,6 @@ fun IplusLocalFileManagerScreen(
         }
     }
 
-    val isBn = com.novo.drive.presentation.common.isBengaliUi()
     val primaryRoot = remember(roots) { roots.firstOrNull() ?: File("/") }
     val standardShortcuts = remember(primaryRoot, isBn) {
         listOf(
@@ -179,45 +259,6 @@ fun IplusLocalFileManagerScreen(
     var renameTarget by remember { mutableStateOf<File?>(null) }
     var renameNewName by remember { mutableStateOf("") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-
-    // Storage permission gate — Android 11+ needs MANAGE_EXTERNAL_STORAGE
-    val storageAccessGranted = rememberStorageAccessGranted()
-    val openStorageSettings = openAllFilesAccessSettings()
-    if (!storageAccessGranted) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Storage,
-                contentDescription = null,
-                modifier = Modifier.size(64.dp),
-                tint = secondaryText
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = if (isBn) "স্টোরেজ অ্যাক্সেস প্রয়োজন" else "Storage Access Required",
-                style = MaterialTheme.typography.titleLarge,
-                color = primaryText
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = if (isBn) {
-                    "লোকাল ফাইল ম্যানেজার ব্যবহার করতে 'সব ফাইলে অ্যাক্সেস' অনুমতি দিন।"
-                } else {
-                    "Grant 'All files access' permission to use the local file manager."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = secondaryText
-            )
-            Spacer(Modifier.height(24.dp))
-            Button(onClick = openStorageSettings) {
-                Text(if (isBn) "অনুমতি দিন" else "Grant Permission")
-            }
-        }
-        return
-    }
 
     // Load folder contents
     val loadFolder = { dir: File ->
@@ -398,7 +439,13 @@ fun IplusLocalFileManagerScreen(
                     } else if (roots.size > 1) {
                         // Storage switcher icon
                         IconButton(onClick = {
-                            val nextRoot = roots.firstOrNull { it != currentDirectory } ?: roots.first()
+                            val currentCanon = runCatching { currentDirectory.canonicalPath }
+                                .getOrElse { currentDirectory.absolutePath }
+                            val currentIdx = roots.indexOfFirst { root ->
+                                val rootCanon = runCatching { root.canonicalPath }.getOrElse { root.absolutePath }
+                                currentCanon == rootCanon || currentCanon.startsWith(rootCanon + File.separator)
+                            }
+                            val nextRoot = roots[(currentIdx + 1).mod(roots.size)]
                             currentDirectory = nextRoot
                         }) {
                             Icon(Icons.Filled.SdCard, contentDescription = "Switch Storage", tint = palette.accentPrimary)
@@ -419,14 +466,10 @@ fun IplusLocalFileManagerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp)
-                        .clip(CutCornerShape(16.dp))
-                        .liquidGlassBackground(
-                            shape = CutCornerShape(16.dp),
-                            tintAlpha = 0.90f,
-                            borderAlpha = 0.50f,
-                            borderWidth = 1.dp
-                        )
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.surfaceColor)
+                        .border(CraftSizes.Hairline, palette.surfaceBorder, RoundedCornerShape(16.dp))
+                        .padding(horizontal = CraftSpacing.Sm, vertical = CraftSpacing.Xs)
                 ) {
                     if (selectionMode) {
                         Row(
@@ -461,7 +504,7 @@ fun IplusLocalFileManagerScreen(
                                 ActionButton(
                                     icon = Icons.Filled.DriveFileRenameOutline,
                                     label = if (isBn) "রিনেম" else "Rename",
-                                    color = Color(0xFF8B5CF6),
+                                    color = palette.folderSongsColor,
                                     onClick = {
                                         val single = selectedFiles.first()
                                         renameTarget = single
@@ -474,7 +517,7 @@ fun IplusLocalFileManagerScreen(
                             ActionButton(
                                 icon = Icons.Filled.CloudUpload,
                                 label = if (isBn) "ক্লাউড" else "Cloud",
-                                color = Color(0xFF00E676),
+                                color = palette.folderDocsColor,
                                 onClick = {
                                     coroutineScope.launch {
                                         val prefs = settingsRepository.preferences.first()
@@ -544,10 +587,11 @@ fun IplusLocalFileManagerScreen(
                                     coroutineScope.launch {
                                         var success = 0
                                         for (src in clip.items) {
-                                            val dest = File(currentDirectory, src.name)
                                             val ok = if (clip.action == ClipboardAction.CUT) {
+                                                val dest = File(currentDirectory, src.name)
                                                 LocalFileOperations.moveFile(src, dest)
                                             } else {
+                                                val dest = LocalFileOperations.resolveUniqueCopyDestination(currentDirectory, src)
                                                 LocalFileOperations.copyFileZeroCopy(src, dest)
                                             }
                                             if (ok) success++
@@ -584,18 +628,12 @@ fun IplusLocalFileManagerScreen(
             val storageFraction = if (totalSpace > 0L) (usedSpace.toFloat() / totalSpace.toFloat()).coerceIn(0f, 1f) else 0f
 
             if (totalSpace > 0L) {
-                Box(
+                CraftCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clip(CutCornerShape(10.dp))
-                        .liquidGlassBackground(
-                            shape = CutCornerShape(10.dp),
-                            tintAlpha = 0.70f,
-                            borderAlpha = 0.40f,
-                            borderWidth = 1.dp
-                        )
-                        .padding(10.dp)
+                        .padding(horizontal = 16.dp, vertical = CraftSpacing.Xs),
+                    shape = CraftShapes.CardCompact,
+                    contentPadding = PaddingValues(CraftSpacing.Sm)
                 ) {
                     Column {
                         Row(
@@ -605,7 +643,7 @@ fun IplusLocalFileManagerScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.Storage, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(CraftSpacing.Xs))
                                 Text(
                                     if (isBn) "ডিভাইস স্টোরেজ · ${(storageFraction * 100).toInt()}% ব্যবহৃত"
                                     else "Device Storage · ${(storageFraction * 100).toInt()}% used",
@@ -622,10 +660,10 @@ fun IplusLocalFileManagerScreen(
                                 color = palette.accentSecondary
                             )
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(CraftSpacing.Xs))
                         LinearProgressIndicator(
                             progress = { storageFraction },
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CutCornerShape(2.dp)),
+                            modifier = Modifier.fillMaxWidth().height(CraftSpacing.Xxs).clip(CraftShapes.Pill),
                             color = palette.accentPrimary,
                             trackColor = palette.surfaceColor.copy(alpha = 0.5f)
                         )
@@ -655,23 +693,31 @@ fun IplusLocalFileManagerScreen(
                     val isActive = currentDirectory.absolutePath == targetDir.absolutePath
                     Box(
                         modifier = Modifier
-                            .clip(CutCornerShape(6.dp))
-                            .liquidGlassBackground(
-                                shape = CutCornerShape(6.dp),
-                                tintAlpha = if (isActive) 0.85f else 0.45f,
-                                borderAlpha = if (isActive) 0.80f else 0.25f,
-                                borderWidth = 1.dp
+                            .defaultMinSize(
+                                minWidth = CraftSizes.MinTouchTarget,
+                                minHeight = CraftSizes.MinTouchTarget
+                            )
+                            .clip(RoundedCornerShape(CraftRadius.Sm))
+                            .background(
+                                if (isActive) palette.accentPrimary.copy(alpha = 0.16f)
+                                else palette.surfaceColor
+                            )
+                            .border(
+                                CraftSizes.Hairline,
+                                if (isActive) palette.accentPrimary.copy(alpha = 0.45f)
+                                else palette.surfaceBorder,
+                                RoundedCornerShape(CraftRadius.Sm)
                             )
                             .clickable {
                                 if (targetDir.exists() && targetDir.canRead()) {
                                     currentDirectory = targetDir
                                 }
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.Xs)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(icon, contentDescription = null, tint = if (isActive) palette.accentPrimary else secondaryText, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(icon, contentDescription = null, tint = if (isActive) palette.accentPrimary else secondaryText, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(CraftSpacing.Xs))
                             Text(label, fontSize = 11.sp, fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal, color = if (isActive) primaryText else secondaryText)
                         }
                     }
@@ -684,7 +730,7 @@ fun IplusLocalFileManagerScreen(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(CraftSpacing.Xs),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val filterOptions = listOf(
@@ -699,10 +745,15 @@ fun IplusLocalFileManagerScreen(
                     val isSelected = selectedCategoryFilter == key
                     Box(
                         modifier = Modifier
-                            .clip(CutCornerShape(6.dp))
+                            .defaultMinSize(
+                                minWidth = CraftSizes.MinTouchTarget,
+                                minHeight = CraftSizes.MinTouchTarget
+                            )
+                            .clip(RoundedCornerShape(CraftRadius.Sm))
                             .background(if (isSelected) palette.accentPrimary.copy(alpha = 0.25f) else Color.Transparent)
                             .clickable { selectedCategoryFilter = key }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
@@ -718,7 +769,11 @@ fun IplusLocalFileManagerScreen(
                 // Sort toggle button
                 Box(
                     modifier = Modifier
-                        .clip(CutCornerShape(6.dp))
+                        .defaultMinSize(
+                            minWidth = CraftSizes.MinTouchTarget,
+                            minHeight = CraftSizes.MinTouchTarget
+                        )
+                        .clip(RoundedCornerShape(CraftRadius.Sm))
                         .clickable {
                             when (sortBy) {
                                 "NAME" -> sortBy = "DATE"
@@ -732,7 +787,7 @@ fun IplusLocalFileManagerScreen(
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Sort, contentDescription = null, tint = palette.accentSecondary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Filled.Sort, contentDescription = null, tint = palette.accentSecondary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = (when (sortBy) {
@@ -766,7 +821,7 @@ fun IplusLocalFileManagerScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 90.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredItems, key = { it.file.absolutePath }) { item ->
@@ -782,6 +837,22 @@ fun IplusLocalFileManagerScreen(
                                 } else {
                                     if (item.isDirectory) {
                                         currentDirectory = item.file
+                                    } else if (isLocalAudioFile(item.file)) {
+                                        val audioItems = filteredItems.filter { !it.isDirectory && isLocalAudioFile(it.file) }
+                                        val startIdx = audioItems.indexOfFirst {
+                                            it.file.absolutePath == item.file.absolutePath
+                                        }.coerceAtLeast(0)
+                                        val queue = audioItems.map { audio ->
+                                            AudioTrackItem(
+                                                fileId = "local:${audio.file.absolutePath}",
+                                                title = audio.name,
+                                                sizeBytes = audio.sizeBytes,
+                                                mimeType = localAudioMimeType(audio.extension),
+                                                streamUri = audio.file.toURI().toString()
+                                            )
+                                        }
+                                        kunjoBridge.media.playQueue(queue, startIdx)
+                                        onOpenMusicPlayer()
                                     } else {
                                         fileOpener.openFile(item.file)
                                     }
@@ -820,12 +891,12 @@ private fun BreadcrumbsBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = CraftSpacing.Xs)
             .horizontalScroll(scrollState),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Icons.Filled.PhoneAndroid, contentDescription = null, tint = primaryText.copy(alpha = 0.5f), modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(CraftSpacing.Xs))
         segments.forEachIndexed { index, seg ->
             val isLast = index == segments.size - 1
             val name = if (roots.any { it.absolutePath == seg.absolutePath }) "Internal Storage" else seg.name
@@ -835,12 +906,12 @@ private fun BreadcrumbsBar(
                 fontWeight = if (isLast) FontWeight.Bold else FontWeight.Normal,
                 color = if (isLast) LocalIplusPalette.current.accentPrimary else primaryText.copy(alpha = 0.7f),
                 modifier = Modifier
-                    .clip(CutCornerShape(4.dp))
+                    .clip(RoundedCornerShape(4.dp))
                     .clickable(enabled = !isLast) { onNavigate(seg) }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .padding(horizontal = 4.dp, vertical = CraftSpacing.Xxs)
             )
             if (!isLast) {
-                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = primaryText.copy(alpha = 0.3f), modifier = Modifier.size(14.dp))
+                Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = primaryText.copy(alpha = 0.3f), modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -856,7 +927,7 @@ private fun LocalFileItemRow(
     onLongClick: () -> Unit
 ) {
     val palette = LocalIplusPalette.current
-    val shape = CutCornerShape(topEnd = 12.dp, bottomStart = 12.dp)
+    val shape = CraftShapes.Card
     val dateStr = remember(item.lastModified) {
         SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(item.lastModified))
     }
@@ -872,14 +943,15 @@ private fun LocalFileItemRow(
             else -> FileCategory.OTHER
         }
     }
-    val badgeColor = remember(category, item.isDirectory, palette) {
+    val archiveBadgeColor = MaterialTheme.colorScheme.tertiary
+    val badgeColor = remember(category, item.isDirectory, palette, archiveBadgeColor) {
         if (item.isDirectory) palette.accentPrimary
         else when (category) {
-            FileCategory.IMAGE -> Color(0xFF38BDF8)
-            FileCategory.VIDEO -> Color(0xFFA855F7)
-            FileCategory.AUDIO -> Color(0xFFFB923C)
-            FileCategory.DOCUMENT -> Color(0xFF34D399)
-            FileCategory.ARCHIVE -> Color(0xFFF43F5E)
+            FileCategory.IMAGE -> palette.folderPhotosColor
+            FileCategory.VIDEO -> palette.folderVideosColor
+            FileCategory.AUDIO -> palette.folderSongsColor
+            FileCategory.DOCUMENT -> palette.folderDocsColor
+            FileCategory.ARCHIVE -> archiveBadgeColor
             else -> palette.accentSecondary
         }
     }
@@ -889,11 +961,14 @@ private fun LocalFileItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .liquidGlassBackground(
-                shape = shape,
-                tintAlpha = if (isSelected) 0.85f else 0.60f,
-                borderAlpha = if (isSelected) 0.80f else 0.30f,
-                borderWidth = if (isSelected) 1.5.dp else 1.dp
+            .background(
+                if (isSelected) palette.accentPrimary.copy(alpha = 0.16f)
+                else palette.cardBackground
+            )
+            .border(
+                CraftSizes.Hairline,
+                if (isSelected) palette.accentPrimary.copy(alpha = 0.45f) else palette.cardBorder,
+                shape
             )
             .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
             .padding(12.dp)
@@ -905,8 +980,8 @@ private fun LocalFileItemRow(
             // Icon with Category Badge
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CutCornerShape(topEnd = 8.dp, bottomStart = 8.dp))
+                    .size(40.dp)
+                    .clip(CraftShapes.CardCompact)
                     .background(badgeColor.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -942,7 +1017,7 @@ private fun LocalFileItemRow(
             if (!item.isDirectory) {
                 Box(
                     modifier = Modifier
-                        .clip(CutCornerShape(6.dp))
+                        .clip(RoundedCornerShape(CraftRadius.Sm))
                         .background(palette.accentPrimary.copy(alpha = 0.12f))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
@@ -968,20 +1043,41 @@ private fun ActionButton(
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
         modifier = Modifier
-            .clip(CutCornerShape(8.dp))
+            .defaultMinSize(
+                minWidth = CraftSizes.MinTouchTarget,
+                minHeight = CraftSizes.MinTouchTarget
+            )
+            .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = CraftSpacing.Sm, vertical = CraftSpacing.Xxs)
     ) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(2.dp))
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(CraftSizes.IconMd))
+        Spacer(Modifier.height(CraftSpacing.Xxs))
         Text(text = label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = color)
     }
 }
 
 @Composable
 fun LocalFileManagerScreen(
-    onBack: () -> Unit
-) = IplusLocalFileManagerScreen(onBack = onBack)
+    onBack: () -> Unit,
+    onOpenMusicPlayer: () -> Unit = {}
+) = IplusLocalFileManagerScreen(onBack = onBack, onOpenMusicPlayer = onOpenMusicPlayer)
+
+private fun isLocalAudioFile(file: File): Boolean =
+    !file.isDirectory && file.extension.lowercase() in LOCAL_AUDIO_EXTENSIONS
+
+private fun localAudioMimeType(ext: String): String = when (ext.lowercase()) {
+    "mp3" -> "audio/mpeg"
+    "m4a", "aac" -> "audio/mp4"
+    "flac" -> "audio/flac"
+    "wav" -> "audio/wav"
+    "ogg", "opus" -> "audio/ogg"
+    "wma" -> "audio/x-ms-wma"
+    else -> "audio/*"
+}
+
+private val LOCAL_AUDIO_EXTENSIONS = setOf("mp3", "m4a", "wav", "flac", "ogg", "aac", "opus", "wma")
 
 

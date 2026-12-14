@@ -50,11 +50,14 @@ class ZeroKnowledgeVaultTest {
 
     @Test
     fun testRecoveryPhraseGeneration() {
+        assertEquals(2048, ZeroKnowledgeVault.recoveryWordListSize)
         val phrase = ZeroKnowledgeVault.generateRecoveryPhrase()
+        val phrase2 = ZeroKnowledgeVault.generateRecoveryPhrase()
         assertEquals(12, phrase.size)
         phrase.forEach { word ->
             assertTrue(word.isNotBlank())
         }
+        assertNotEquals(phrase, phrase2)
     }
 }
 

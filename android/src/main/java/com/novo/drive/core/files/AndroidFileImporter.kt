@@ -42,11 +42,6 @@ class AndroidFileImporter(
         val displayName = FileNameUtils.sanitize(metadata.first)
         val targetDir = File(context.filesDir, IMPORT_DIR).apply { mkdirs() }
 
-        val staged = File(targetDir, displayName)
-        if (staged.isFile && staged.length() == metadata.second && metadata.second > 0) {
-            return ImportedFile(staged.absolutePath, displayName, staged.length())
-        }
-
         val existingNames = targetDir.list()?.toSet().orEmpty()
         val stagingName = FileNameUtils.uniqueName(displayName) { it in existingNames }
         val target = File(targetDir, stagingName)
@@ -98,15 +93,18 @@ class AndroidFileImporter(
         return file.takeIf { it.isFile && it.canRead() && it.length() > 0 }
     }
 
-    private fun queryMetadata(uri: Uri): Pair<String, Long>? =
+    private fun queryMetadata(uri: Uri): Pair<String, Long>? = runCatching {
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst()) return@use null
             val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-            val name = if (nameIndex >= 0) cursor.getString(nameIndex) else null
-            val size = if (sizeIndex >= 0) cursor.getLong(sizeIndex) else 0L
+            val name = if (nameIndex >= 0 && !cursor.isNull(nameIndex)) cursor.getString(nameIndex) else null
+            val size = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) cursor.getLong(sizeIndex) else 0L
             (name ?: uri.lastPathSegment ?: "file") to size
         }
+    }.onFailure {
+        SafeLog.w(TAG, "Metadata query failed", it)
+    }.getOrNull()
 
     companion object {
         private const val TAG = "FileImporter"

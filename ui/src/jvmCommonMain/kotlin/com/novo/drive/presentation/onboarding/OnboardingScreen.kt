@@ -59,7 +59,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Check
@@ -138,8 +140,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.novo.drive.core.permissions.AppPermission
 import com.novo.drive.core.permissions.PermissionChecker
 import com.novo.drive.core.telegram.CodeDeliveryChannel
+import kotlinx.coroutines.launch
+import com.novo.drive.domain.model.ChannelMergeProgress
 import com.novo.drive.domain.model.Country
 import com.novo.drive.domain.model.DriveChannel
+import com.novo.drive.domain.model.PendingChannelMerge
+import com.novo.drive.presentation.channels.MergeChannelDialog
+import com.novo.drive.presentation.channels.MergeProgressDialog
+import com.novo.drive.presentation.channels.PendingMergeBanner
 import com.novo.drive.presentation.common.Formatters
 import com.novo.drive.presentation.common.UiText
 import com.novo.drive.presentation.common.resolve
@@ -152,7 +160,14 @@ import com.novo.drive.presentation.platform.LocalTelegramLinkOpener
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.app_name
 import com.novo.drive.resources.backup
+import com.novo.drive.resources.common_cancel
+import com.novo.drive.resources.common_create
 import com.novo.drive.resources.common_try_again
+import com.novo.drive.resources.onboarding_create_drive_desc
+import com.novo.drive.resources.onboarding_create_new_drive
+import com.novo.drive.resources.onboarding_creating_drive
+import com.novo.drive.resources.onboarding_drive_label_optional
+import com.novo.drive.resources.onboarding_merge_existing_drives
 import com.novo.drive.resources.ic_launcher_monochrome
 import com.novo.drive.resources.onboarding_action_continue
 import com.novo.drive.resources.onboarding_allow_all_files
@@ -384,9 +399,16 @@ fun OnboardingScreen(
                                 selectedChatId = state.selectedChatId,
                                 justCreated = state.channelCreated,
                                 working = state.working,
+                                creatingDrive = state.creatingDrive,
                                 error = state.error,
+                                pendingMerges = state.pendingMerges,
+                                mergeProgress = state.mergeProgress,
                                 onSelect = viewModel::selectChannel,
                                 onRetry = viewModel::retryDriveSetup,
+                                onCreateNewDrive = viewModel::createNewDrive,
+                                onStartMerge = viewModel::startMerge,
+                                onCancelMerge = viewModel::cancelMerge,
+                                onDismissMergeProgress = viewModel::dismissMergeProgress,
                                 onContinue = viewModel::confirmChannel
                             )
 
@@ -417,19 +439,65 @@ fun OnboardingScreen(
     }
 }
 
-/** Shown only when the account holds more than one drive, before anything is indexed. */
+/** Shown when choosing, creating, or merging drives before indexing starts. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ChannelSelectStep(
+internal fun ChannelSelectStep(
     channels: List<DriveChannel>,
     selectedChatId: Long?,
     justCreated: Boolean,
     working: Boolean,
+    creatingDrive: Boolean,
     error: UiText?,
+    pendingMerges: List<PendingChannelMerge>,
+    mergeProgress: ChannelMergeProgress?,
     onSelect: (Long) -> Unit,
     onRetry: () -> Unit,
+    onCreateNewDrive: (String) -> Unit,
+    onStartMerge: (sourceChatId: Long, targetChatId: Long, deleteSourceAfterMerge: Boolean) -> Unit,
+    onCancelMerge: () -> Unit,
+    onDismissMergeProgress: () -> Unit,
     onContinue: () -> Unit
 ) {
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var showMergeDialog by remember { mutableStateOf(false) }
+
+    if (showCreateDialog) {
+        CreateDriveOnboardingDialog(
+            onConfirm = { label ->
+                showCreateDialog = false
+                onCreateNewDrive(label)
+            },
+            onDismiss = { showCreateDialog = false }
+        )
+    }
+
+    if (showMergeDialog && channels.size > 1) {
+        val defaultTarget = selectedChatId ?: channels.firstOrNull()?.chatId
+        val defaultSource = channels.firstOrNull { it.chatId != defaultTarget }?.chatId
+        MergeChannelDialog(
+            channels = channels,
+            initialSourceChatId = defaultSource,
+            initialTargetChatId = defaultTarget,
+            pendingMerges = pendingMerges,
+            allowSourceSelection = true,
+            onConfirm = { src, dst, deleteSource ->
+                showMergeDialog = false
+                onStartMerge(src, dst, deleteSource)
+            },
+            onDismiss = { showMergeDialog = false }
+        )
+    }
+
+    mergeProgress?.let { progress ->
+        MergeProgressDialog(
+            progress = progress,
+            onCancel = onCancelMerge,
+            onRetry = { src, dst -> onStartMerge(src, dst, false) },
+            onDismiss = onDismissMergeProgress
+        )
+    }
+
     OnboardingPage(
         icon = Icons.Filled.CloudQueue,
         title = when {
@@ -449,6 +517,14 @@ private fun ChannelSelectStep(
             else -> stringResource(Res.string.onboarding_single_drive_desc)
         }
     ) {
+        pendingMerges.firstOrNull()?.let { pending ->
+            PendingMergeBanner(
+                pending = pending,
+                channels = channels,
+                onResume = { onStartMerge(pending.sourceChatId, pending.targetChatId, false) },
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+        }
         channels.forEach { channel ->
             val selected = channel.chatId == selectedChatId
             val single = channels.size == 1
@@ -497,7 +573,7 @@ private fun ChannelSelectStep(
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
         if (channels.isEmpty()) {
             BigButton(
                 label = stringResource(
@@ -509,15 +585,94 @@ private fun ChannelSelectStep(
             )
             return@OnboardingPage
         }
-        BigButton(
-            label = stringResource(
+        OutlinedButton(
+            onClick = { showCreateDialog = true },
+            shapes = ButtonDefaults.shapes(),
+            enabled = !working && !creatingDrive,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stringResource(
+                    if (creatingDrive) Res.string.onboarding_creating_drive
+                    else Res.string.onboarding_create_new_drive
+                )
+            )
+        }
+        if (channels.size > 1) {
+            Spacer(Modifier.height(8.dp))
+            FilledTonalButton(
+                onClick = { showMergeDialog = true },
+                shapes = ButtonDefaults.shapes(),
+                enabled = !working && !creatingDrive,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.CallMerge, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(Res.string.onboarding_merge_existing_drives))
+            }
+        }
+        ErrorAndAction(
+            working = working || creatingDrive,
+            error = error,
+            actionLabel = stringResource(
                 if (working) Res.string.onboarding_opening else Res.string.onboarding_continue
             ),
-            onClick = onContinue,
-            enabled = selectedChatId != null && !working,
-            loading = working
+            enabled = selectedChatId != null,
+            onAction = onContinue
         )
     }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CreateDriveOnboardingDialog(
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var label by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.onboarding_create_new_drive)) },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(Res.string.onboarding_create_drive_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = { Text(stringResource(Res.string.onboarding_drive_label_optional)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(label.trim()) },
+                shapes = ButtonDefaults.shapes()
+            ) {
+                Text(stringResource(Res.string.common_create))
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shapes = ButtonDefaults.shapes()
+            ) {
+                Text(stringResource(Res.string.common_cancel))
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -651,11 +806,12 @@ private fun WelcomeStep(
     var hashVisible by rememberSaveable { mutableStateOf(false) }
     var showGuide by rememberSaveable { mutableStateOf(false) }
 
-    val cardBg = if (isDark) Color(0xFF1E222A) else Color(0xFFF2EFE9)
-    val textPrimary = if (isDark) Color(0xFFECEFF4) else Color(0xFF1A1D20)
-    val textSecondary = if (isDark) Color(0xFF8C93A0) else Color(0xFF7A7D85)
-    val buttonBg = if (isDark) Color(0xFF00E5FF) else Color(0xFF18212D)
-    val buttonText = if (isDark) Color(0xFF0A0F14) else Color.White
+    val scheme = MaterialTheme.colorScheme
+    val cardBg = scheme.surfaceContainerHigh
+    val textPrimary = scheme.onSurface
+    val textSecondary = scheme.onSurfaceVariant
+    val buttonBg = scheme.primary
+    val buttonText = scheme.onPrimary
 
     Column(
         modifier = Modifier
@@ -949,7 +1105,7 @@ private fun WelcomeStep(
                 modifier = Modifier
                     .weight(1f)
                     .height(1.dp)
-                    .background(if (isDark) Color(0xFF2A313E) else Color(0xFFDDD8CE))
+                    .background(scheme.outlineVariant)
             )
             Text(
                 text = if (isBn) "  অথবা লগইন করুন  " else "  Or log in with  ",
@@ -960,7 +1116,7 @@ private fun WelcomeStep(
                 modifier = Modifier
                     .weight(1f)
                     .height(1.dp)
-                    .background(if (isDark) Color(0xFF2A313E) else Color(0xFFDDD8CE))
+                    .background(scheme.outlineVariant)
             )
         }
 
@@ -1006,6 +1162,7 @@ private fun FamilyLoginStep(
     onBack: () -> Unit
 ) {
     val isBn = LocalLocaleList.current.firstOrNull()?.language?.startsWith("bn") == true
+    val capabilities = LocalPlatformCapabilities.current
     val clipboardManager = LocalClipboardManager.current
     val filePicker = com.novo.drive.presentation.platform.LocalFilePicker.current
     var inviteToken by rememberSaveable { mutableStateOf("") }
@@ -1081,16 +1238,28 @@ private fun FamilyLoginStep(
                     Spacer(Modifier.width(6.dp))
                     Text(if (isBn) "ক্লিপবোর্ড পেস্ট" else "Paste clipboard")
                 }
+                val qrDecodeScope = androidx.compose.runtime.rememberCoroutineScope()
                 FilledTonalButton(
                     onClick = {
                         qrError = null
                         filePicker.pick { result ->
-                            val path = (result as? com.novo.drive.presentation.platform.PickResult.Picked)?.path ?: return@pick
-                            val decoded = com.novo.drive.presentation.components.QrScannerBridge.decodeFromImageFile(path)
-                            if (decoded != null && parseAndApplyFamilyInput(decoded)) {
-                                qrError = null
-                            } else {
-                                qrError = if (isBn) "QR কোড পড়া যায়নি। স্পষ্ট QR ছবি বা স্ক্রিনশট নির্বাচন করুন।" else "Could not read QR code. Please pick a clear QR image or screenshot."
+                            when (result) {
+                                is com.novo.drive.presentation.platform.PickResult.Picked -> {
+                                    qrDecodeScope.launch {
+                                        val decoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            com.novo.drive.presentation.components.QrScannerBridge.decodeFromImageFile(result.path)
+                                        }
+                                        if (decoded != null && parseAndApplyFamilyInput(decoded)) {
+                                            qrError = null
+                                        } else {
+                                            qrError = if (isBn) "QR কোড পড়া যায়নি। স্পষ্ট QR ছবি বা স্ক্রিনশট নির্বাচন করুন।" else "Could not read QR code. Please pick a clear QR image or screenshot."
+                                        }
+                                    }
+                                }
+                                com.novo.drive.presentation.platform.PickResult.Unreadable -> {
+                                    qrError = if (isBn) "নির্বাচিত ছবিটি পড়া যায়নি। অন্য ছবি বেছে নিন।" else "Could not read the selected image file."
+                                }
+                                com.novo.drive.presentation.platform.PickResult.Canceled -> Unit
                             }
                         }
                     },
@@ -1099,12 +1268,14 @@ private fun FamilyLoginStep(
                 ) {
                     Text(if (isBn) "🖼️ ছবি থেকে" else "🖼️ From image")
                 }
-                FilledTonalButton(
-                    onClick = { showLiveQrScanner = true },
-                    shapes = ButtonDefaults.shapes(),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (isBn) "📷 ক্যামেরা স্ক্যান" else "📷 Camera scan")
+                if (capabilities.supportsCameraQrScanner) {
+                    FilledTonalButton(
+                        onClick = { showLiveQrScanner = true },
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isBn) "📷 ক্যামেরা স্ক্যান" else "📷 Camera scan")
+                    }
                 }
             }
             qrError?.let { msg ->
@@ -2338,14 +2509,14 @@ private fun KunjoAccountSetupStep(
                 shape = RoundedCornerShape(14.dp),
                 enabled = !state.isCheckingKunjoUsername,
                 leadingIcon = {
-                    Icon(Icons.Filled.Person, contentDescription = null, tint = Color(0xFF00E5FF))
+                    Icon(Icons.Filled.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 }
             )
 
             if (state.kunjoAccountError != null) {
                 Text(
-                    text = "⚠️ ${state.kunjoAccountError}",
-                    color = Color(0xFFFF5252),
+                    text = state.kunjoAccountError.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 4.dp)

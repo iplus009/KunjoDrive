@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.OfflinePin
@@ -22,13 +23,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.novo.drive.core.media.ThumbnailBucket
 import com.novo.drive.domain.model.BackupState
 import com.novo.drive.domain.model.DriveFile
 import com.novo.drive.presentation.common.Formatters
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_content_description_available_offline
 import com.novo.drive.resources.common_content_description_favorite
@@ -49,7 +54,7 @@ fun FileGridItem(
 ) {
     Column(
         modifier = modifier
-            .clip(MaterialTheme.shapes.large)
+            .clip(CraftShapes.Card)
             .background(
                 if (selected) MaterialTheme.colorScheme.secondaryContainer
                 else MaterialTheme.colorScheme.surfaceContainerLow
@@ -63,6 +68,7 @@ fun FileGridItem(
         Box {
             FileThumbnail(
                 file = file,
+                bucket = ThumbnailBucket.GRID,
                 contentDescription = if (compact) file.name else null,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -74,23 +80,26 @@ fun FileGridItem(
                     contentDescription = stringResource(Res.string.common_content_description_selected),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(22.dp),
+                        .padding(CraftSpacing.Xs)
+                        .size(CraftSizes.IconLg),
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
             if (file.backupState != BackupState.BACKED_UP) {
-                BackupStateBadge(
-                    file = file,
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .alpha(BADGE_ALPHA)
-                )
+                        .align(Alignment.TopStart)
+                        .padding(CraftSpacing.Xxs)
+                        .background(color = BADGE_SCRIM, shape = CircleShape)
+                        .padding(3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BackupStateBadge(file = file)
+                }
             }
         }
         if (!compact) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Column(modifier = Modifier.padding(horizontal = CraftSpacing.Sm, vertical = CraftSpacing.Xs)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = file.name,
@@ -107,7 +116,7 @@ fun FileGridItem(
                             contentDescription = stringResource(
                                 Res.string.common_content_description_favorite
                             ),
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(CraftSpacing.Md),
                             tint = MaterialTheme.colorScheme.tertiary
                         )
                     }
@@ -118,7 +127,7 @@ fun FileGridItem(
                             contentDescription = stringResource(
                                 Res.string.common_content_description_available_offline
                             ),
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(CraftSpacing.Md),
                             tint = MaterialTheme.colorScheme.secondary
                         )
                     }
@@ -135,4 +144,4 @@ fun FileGridItem(
     }
 }
 
-private const val BADGE_ALPHA = 0.6f
+private val BADGE_SCRIM = Color.Black.copy(alpha = 0.48f)

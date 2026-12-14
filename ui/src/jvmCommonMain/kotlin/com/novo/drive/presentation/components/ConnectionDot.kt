@@ -27,7 +27,7 @@ fun ConnectionDot(
 ) {
     val color = when (status) {
         ConnectionIndicator.CONNECTED -> CONNECTED_COLOR
-        ConnectionIndicator.WORKING -> WORKING_COLOR
+        ConnectionIndicator.WORKING -> MaterialTheme.colorScheme.primary
         ConnectionIndicator.OFFLINE -> MaterialTheme.colorScheme.error
     }
     val pulsing = status != ConnectionIndicator.CONNECTED
@@ -69,6 +69,5 @@ fun ConnectionDot(
 }
 
 private val CONNECTED_COLOR = Color(0xFF4CAF50)
-private val WORKING_COLOR = Color(0xFF00E5FF)
 private val DOT_SIZE = 8.dp
 private val DOT_AREA = 18.dp

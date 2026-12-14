@@ -1,16 +1,24 @@
 package com.novo.drive.presentation.preview
 
-import org.jetbrains.compose.resources.StringResource
 import com.novo.drive.core.media.MediaPart
+import com.novo.drive.core.media.ThumbnailModel
+import org.jetbrains.compose.resources.StringResource
 
 sealed interface PreviewContent {
 
     data object Loading : PreviewContent
 
-    data class DownloadProgress(val transferred: Long, val total: Long) : PreviewContent
+    data class DownloadProgress(
+        val transferred: Long,
+        val total: Long,
+        val thumbnailModel: ThumbnailModel? = null
+    ) : PreviewContent
 
     /** [model] is a file path or a ByteArray, both renderable by Coil. */
-    data class Image(val model: Any) : PreviewContent
+    data class Image(
+        val model: Any,
+        val thumbnailModel: ThumbnailModel? = null
+    ) : PreviewContent
 
     data class LocalMedia(val path: String, val isAudio: Boolean) : PreviewContent
 

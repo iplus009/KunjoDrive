@@ -1,11 +1,12 @@
 package com.novo.drive.presentation.applock
 
+import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 
-/** Falls through without a secure lock, or there would be no way to recover. */
+/** Fails closed when device authentication is unavailable so App Lock and Vault PIN cannot be bypassed. */
 fun requireDeviceOwner(
     activity: FragmentActivity?,
     title: String,
@@ -14,15 +15,21 @@ fun requireDeviceOwner(
     onConfirmed: () -> Unit
 ) {
     val host = activity ?: run {
-        onConfirmed()
+        onDenied("Device authentication requires an active screen.")
         return
     }
-    val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
-            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    // androidx.biometric 1.1.0 rejects BIOMETRIC_STRONG | DEVICE_CREDENTIAL on API 28-29.
+    val authenticators = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    } else {
+        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    }
     if (BiometricManager.from(host).canAuthenticate(authenticators) !=
         BiometricManager.BIOMETRIC_SUCCESS
     ) {
-        onConfirmed()
+        onDenied("Set up a device screen lock or biometric credential to continue.")
         return
     }
 

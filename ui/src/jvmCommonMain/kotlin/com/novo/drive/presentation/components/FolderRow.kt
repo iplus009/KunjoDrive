@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CutCornerShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.OfflinePin
@@ -25,13 +23,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.novo.drive.domain.model.DriveFolder
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.theme.IplusTheme
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_content_description_available_offline
@@ -50,9 +49,8 @@ fun FolderRow(
     onLongClick: () -> Unit = {}
 ) {
     val compact = LocalCompactLayout.current
-    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
     val palette = IplusTheme.palette
-    val rowShape = RoundedCornerShape(14.dp)
+    val rowShape = CraftShapes.Card
 
     val folderTint = androidx.compose.runtime.remember(folder.name, palette) {
         val lower = folder.name.lowercase()
@@ -70,17 +68,13 @@ fun FolderRow(
             .fillMaxWidth()
             .clip(rowShape)
             .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.50f))
-            .border(1.dp, palette.accentPrimary.copy(alpha = 0.60f), rowShape)
+            .border(CraftSizes.Hairline, palette.accentPrimary.copy(alpha = 0.60f), rowShape)
     } else {
         modifier
             .fillMaxWidth()
             .clip(rowShape)
-            .liquidGlassBackground(
-                shape = rowShape,
-                tintAlpha = if (isLight) 0.85f else 0.55f,
-                borderAlpha = if (isLight) 0.35f else 0.28f,
-                borderWidth = 1.dp
-            )
+            .background(palette.cardBackground)
+            .border(CraftSizes.Hairline, palette.cardBorder, rowShape)
     }
 
     Row(
@@ -91,13 +85,13 @@ fun FolderRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 10.dp),
+            .padding(horizontal = CraftSpacing.Md, vertical = if (compact) CraftSpacing.Xs else CraftSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val iconShape = CutCornerShape(topEnd = 8.dp, bottomStart = 8.dp)
+        val iconShape = CraftShapes.CardCompact
         Box(
             modifier = Modifier
-                .size(if (compact) 38.dp else 46.dp)
+                .size(if (compact) 40.dp else 48.dp)
                 .clip(iconShape)
                 .background(
                     brush = Brush.verticalGradient(
@@ -105,10 +99,8 @@ fun FolderRow(
                     )
                 )
                 .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(folderTint.copy(alpha = 0.45f), Color.Transparent)
-                    ),
+                    width = CraftSizes.Hairline,
+                    color = folderTint.copy(alpha = 0.45f),
                     shape = iconShape
                 ),
             contentAlignment = Alignment.Center
@@ -120,7 +112,7 @@ fun FolderRow(
                 modifier = Modifier.size(if (compact) 20.dp else 24.dp)
             )
         }
-        Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
+        Spacer(Modifier.width(if (compact) CraftSpacing.Sm else CraftSpacing.Md))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = folder.name,
@@ -146,13 +138,13 @@ fun FolderRow(
             )
         }
         if (folder.isAvailableOffline && showAvailableOffline) {
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(CraftSpacing.Xs))
             Icon(
                 imageVector = Icons.Filled.OfflinePin,
                 contentDescription = stringResource(
                     Res.string.common_content_description_available_offline
                 ),
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(CraftSpacing.Md),
                 tint = MaterialTheme.colorScheme.secondary
             )
         }

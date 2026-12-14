@@ -267,6 +267,7 @@
     <string name="files_sync_result">%1$d new, %2$d updated</string>
     <string name="files_unhide">Unhide</string>
     <string name="gallery_albums_appear_organise_media">Albums appear as you organise media into folders.</string>
+    <string name="gallery_load_failed">মিডিয়া লোড করা যায়নি</string>
     <string name="gallery_no_albums">No albums</string>
     <string name="gallery_no_media">No media</string>
     <string name="gallery_photos_videos_appear_here">Photos and videos appear here after import or backup.</string>
@@ -314,7 +315,7 @@
     <string name="home_status_rebuilding">Rebuilding index…</string>
     <string name="home_status_syncing">Syncing…</string>
     <string name="home_storage_percent">%1$d%</string>
-    <string name="home_storage_percent_min">&amp;lt;1%</string>
+    <string name="home_storage_percent_min">&lt;1%</string>
     <string name="home_switched_drive">Switched to %1$s</string>
     <string name="home_sync_now">Sync now</string>
     <string name="home_transfer_history">Transfer history</string>
@@ -367,7 +368,6 @@
     <string name="message_trash_emptied">Trash emptied</string>
     <string name="message_upload_queued">Upload queued</string>
     <string name="message_wrong_passphrase">Wrong passphrase</string>
-    <string name="nav_dewangram">ডেওয়ানগ্রাম</string>
     <string name="nav_files">ফাইল</string>
     <string name="nav_gallery">গ্যালারি</string>
     <string name="nav_home">ঘর</string>
@@ -400,7 +400,7 @@
     <string name="onboarding_api_id_number">API ID must be a number</string>
     <string name="onboarding_auto_paste">📋 ক্লিপবোর্ড থেকে অটো পেস্ট</string>
     <string name="onboarding_channel_files_in_channel">%1$d files in this channel</string>
-    <string name="onboarding_choose_api_dev_tools">Choose &amp;quot;API development tools&amp;quot; and create an app. Any name works.</string>
+    <string name="onboarding_choose_api_dev_tools">&quot;API development tools&quot; বেছে নিন এবং একটি অ্যাপ তৈরি করুন। যেকোনো নাম চলবে।</string>
     <string name="onboarding_choose_country">Choose country</string>
     <string name="onboarding_choose_drive">Choose a drive</string>
     <string name="onboarding_choose_what_back_change">Choose what to back up. You can change this anytime in Settings.</string>
@@ -637,6 +637,7 @@
     <string name="settings_app_lock">App lock</string>
     <string name="settings_archived_shortcut">Archived shortcut</string>
     <string name="settings_auto_clear_trash">Auto-clear trash</string>
+    <string name="settings_auto_preview_limit">অটো-প্রিভিউ সাইজ লিমিট</string>
     <string name="settings_auto_lock">Auto-lock after</string>
     <string name="settings_automatic_backup">Automatic backup</string>
     <string name="settings_back_encryption_key">Back up encryption key</string>
@@ -823,4 +824,177 @@
     <string name="trash_restored_partial">Restored %1$d, %2$d failed</string>
     <string name="trash_restores_with_folder">Restores with the folder</string>
     <string name="trash_trashed_at">Trashed %1$s</string>
+
+    <string-array name="backup_interval_labels">
+        <item>প্রতি ঘণ্টায়</item>
+        <item>প্রতি ২ ঘণ্টায়</item>
+        <item>প্রতি ৪ ঘণ্টায়</item>
+        <item>প্রতি ৬ ঘণ্টায়</item>
+        <item>প্রতি ১২ ঘণ্টায়</item>
+        <item>প্রতিদিন</item>
+        <item>প্রতি ২ দিনে</item>
+    </string-array>
+    <string-array name="backup_size_limit_labels">
+        <item>কোনো সীমা নেই</item>
+        <item>১০০ MB</item>
+        <item>৫০০ MB</item>
+        <item>১ GB</item>
+        <item>২ GB</item>
+        <item>৪ GB</item>
+    </string-array>
+    <string-array name="lock_timeout_labels">
+        <item>তাৎক্ষণিক</item>
+        <item>১ মিনিট পর</item>
+        <item>৫ মিনিট পর</item>
+        <item>১০ মিনিট পর</item>
+        <item>১৫ মিনিট পর</item>
+        <item>৩০ মিনিট পর</item>
+    </string-array>
+    <string-array name="trash_clear_labels">
+        <item>কখনোই না</item>
+        <item>১ দিন পর</item>
+        <item>১ সপ্তাহ পর</item>
+        <item>১ মাস পর</item>
+        <item>৩ মাস পর</item>
+        <item>১ বছর পর</item>
+    </string-array>
+    <string-array name="auto_preview_limit_labels">
+        <item>১০ MB</item>
+        <item>২৫ MB (ডিফল্ট)</item>
+        <item>৫০ MB</item>
+        <item>১০০ MB</item>
+        <item>সীমাহীন</item>
+    </string-array>
+    <string-array name="theme_labels">
+        <item>হালকা</item>
+        <item>ডার্ক</item>
+        <item>সিস্টেম অনুসরণ</item>
+    </string-array>
+    <string-array name="language_labels">
+        <item>সিস্টেম ডিফল্ট</item>
+        <item>English</item>
+        <item>বাংলা</item>
+    </string-array>
+
+    <plurals name="file_count">
+        <item quantity="one">%1$d টি ফাইল</item>
+        <item quantity="other">%1$d টি ফাইল</item>
+    </plurals>
+    <plurals name="folder_count">
+        <item quantity="one">%1$d টি ফোল্ডার</item>
+        <item quantity="other">%1$d টি ফোল্ডার</item>
+    </plurals>
+    <plurals name="backup_age_minutes">
+        <item quantity="one">%1$d মিনিট আগে</item>
+        <item quantity="other">%1$d মিনিট আগে</item>
+    </plurals>
+    <plurals name="backup_age_hours">
+        <item quantity="one">%1$d ঘণ্টা আগে</item>
+        <item quantity="other">%1$d ঘণ্টা আগে</item>
+    </plurals>
+    <plurals name="backup_age_days">
+        <item quantity="one">%1$d দিন আগে</item>
+        <item quantity="other">%1$d দিন আগে</item>
+    </plurals>
+    <plurals name="item_count">
+        <item quantity="one">%1$d টি আইটেম</item>
+        <item quantity="other">%1$d টি আইটেম</item>
+    </plurals>
+    <plurals name="rebuild_indexed_files">
+        <item quantity="one">%1$d টি ফাইল ইনডেক্স হয়েছে</item>
+        <item quantity="other">%1$d টি ফাইল ইনডেক্স হয়েছে</item>
+    </plurals>
+    <plurals name="rebuild_locked_files">
+        <item quantity="one">%1$d টি এনক্রিপ্টেড ফাইল বাদ পড়েছে। ইনডেক্স করতে আপনার কী ব্যাকআপ রিস্টোর করুন।</item>
+        <item quantity="other">%1$d টি এনক্রিপ্টেড ফাইল বাদ পড়েছে। ইনডেক্স করতে আপনার কী ব্যাকআপ রিস্টোর করুন।</item>
+    </plurals>
+    <plurals name="home_saving_changes_left">
+        <item quantity="one">%1$d টি ফাইল বাকি</item>
+        <item quantity="other">%1$d টি ফাইল বাকি</item>
+    </plurals>
+    <plurals name="home_back_up_pending">
+        <item quantity="one">%1$d টি ফাইল ব্যাকআপ করুন</item>
+        <item quantity="other">%1$d টি ফাইল ব্যাকআপ করুন</item>
+    </plurals>
+    <plurals name="home_queued_files">
+        <item quantity="one">%1$d টি ফাইল কিউতে আছে</item>
+        <item quantity="other">%1$d টি ফাইল কিউতে আছে</item>
+    </plurals>
+    <plurals name="transfers_more_queued">
+        <item quantity="one">আরও %1$d টি দেখানো হয়নি</item>
+        <item quantity="other">আরও %1$d টি দেখানো হয়নি</item>
+    </plurals>
+    <plurals name="trash_deleting_items">
+        <item quantity="one">%1$d টি আইটেম মুছে ফেলা হচ্ছে…</item>
+        <item quantity="other">%1$d টি আইটেম মুছে ফেলা হচ্ছে…</item>
+    </plurals>
+    <plurals name="trash_restoring_items">
+        <item quantity="one">%1$d টি আইটেম ফিরিয়ে আনা হচ্ছে…</item>
+        <item quantity="other">%1$d টি আইটেম ফিরিয়ে আনা হচ্ছে…</item>
+    </plurals>
+    <plurals name="home_live_transfers_more">
+        <item quantity="one">আরও +%1$d টি কিউতে আছে</item>
+        <item quantity="other">আরও +%1$d টি কিউতে আছে</item>
+    </plurals>
+
+    <!-- Wave 3: Live Transfers & Cloud Share -->
+    <string name="home_live_transfers_view_all">সব দেখুন</string>
+    <string name="transfer_stage_saving">সেভ হচ্ছে</string>
+    <string name="share_preparing_title">শেয়ারের জন্য প্রস্তুত হচ্ছে</string>
+    <string name="share_preparing_file_count">ফাইল %1$d / %2$d</string>
+    <string name="share_error_key_unavailable">এনক্রিপশন কী পাওয়া যায়নি। ফাইলটি শেয়ার করতে কী ব্যাকআপ রিস্টোর করুন।</string>
+    <string name="share_error_download_failed">শেয়ার করার জন্য ফাইলটি ডাউনলোড করা যায়নি।</string>
+    <string name="share_error_decrypt_failed">শেয়ার করার জন্য ফাইলটি ডিক্রিপ্ট করা যায়নি।</string>
+    <string name="preview_copy_file_path">ফাইল পাথ কপি করুন</string>
+    <string name="preview_copied_file_path">ফাইল পাথ কপি হয়েছে</string>
+    <string name="desktop_share_revealed_copied">ফাইল দেখানো হয়েছে ও পাথ কপি হয়েছে</string>
+
+    <!-- Wave 4: Cinema Video Player & HUD -->
+    <string name="player_capture_screenshot">স্ক্রিনশট নিন</string>
+    <string name="player_screenshot_saved">ফ্রেম ক্যাপচার সফল! গ্যালারিতে সেভ হয়েছে</string>
+    <string name="player_screenshot_failed">স্ক্রিনশট নেওয়া যায়নি</string>
+    <string name="player_fast_forward_2x">2x ফাস্ট-ফরোয়ার্ড</string>
+    <string name="player_tap_to_unlock">আনলক করতে ট্যাপ করুন</string>
+    <string name="player_boost_percent">বুস্ট %1$d%%</string>
+    <string name="player_rotation_auto">রোটেশন: অটো</string>
+    <string name="player_rotation_landscape">রোটেশন: ল্যান্ডস্কেপ লক</string>
+    <string name="player_rotation_portrait">রোটেশন: পোর্ট্রেট লক</string>
+    <string name="player_scaling_fit">স্কেলিং: ফিট</string>
+    <string name="player_scaling_zoom">স্কেলিং: জুম</string>
+    <string name="player_scaling_fill">স্কেলিং: স্ট্রেচ</string>
+    <string name="player_speed">গতি</string>
+    <string name="player_more">আরও অপশন</string>
+
+    <!-- Wave 5: Onboarding New Drive & Channel Merge -->
+    <string name="onboarding_create_new_drive">নতুন ড্রাইভ তৈরি করুন</string>
+    <string name="onboarding_create_drive_desc">আপনার ফাইলের জন্য টেলিগ্রামে একটি নতুন প্রাইভেট চ্যানেল তৈরি করবে।</string>
+    <string name="onboarding_drive_label_optional">ড্রাইভের নাম (ঐচ্ছিক)</string>
+    <string name="onboarding_merge_existing_drives">বিদ্যমান ড্রাইভ একত্রিত করুন</string>
+    <string name="onboarding_creating_drive">ড্রাইভ তৈরি হচ্ছে…</string>
+    <string name="channels_merge_into_another">অন্য ড্রাইভে মার্জ করুন</string>
+    <string name="channels_merge_title">ড্রাইভ মার্জ করুন</string>
+    <string name="channels_merge_source_label">সোর্স ড্রাইভ</string>
+    <string name="channels_merge_target_label">টার্গেট ড্রাইভ</string>
+    <string name="channels_merge_description">ডাউনলোড বা আপলোড ব্যান্ডউইথ ছাড়াই সার্ভার-সাইডে ফাইল কপি হবে। ডুপ্লিকেট ফাইল বাদ যাবে এবং ফোল্ডারগুলো একত্রিত হবে।</string>
+    <string name="channels_merge_delete_source">মার্জ শেষে সোর্স ড্রাইভ মুছে ফেলুন</string>
+    <string name="channels_merge_delete_source_hint">সবগুলো ফাইল কোনো ত্রুটি ছাড়া কপি হলেই কেবল মুছে ফেলা হবে।</string>
+    <string name="channels_merge_start">মার্জ শুরু করুন</string>
+    <string name="channels_merge_resume">মার্জ আবার শুরু করুন</string>
+    <string name="channels_merge_resume_banner_title">অসম্পূর্ণ ড্রাইভ মার্জ</string>
+    <string name="channels_merge_resume_banner_body">%2$dটির মধ্যে %1$dটি ফাইল সম্পন্ন (%3$dটি কপি হয়েছে)</string>
+    <string name="channels_merge_checkpoint_hint">সংরক্ষিত চেকপয়েন্ট থেকে শুরু হবে (%1$d/%2$d সম্পন্ন)</string>
+    <string name="channels_merge_progress_title">ড্রাইভ মার্জ হচ্ছে</string>
+    <string name="channels_merge_completed_title">মার্জ সম্পন্ন</string>
+    <string name="channels_merge_completed_with_errors_title">ত্রুটিসহ মার্জ সম্পন্ন</string>
+    <string name="channels_merge_failed_title">মার্জ ব্যর্থ হয়েছে</string>
+    <string name="channels_merge_phase_scanning">সোর্স ও টার্গেট ড্রাইভ স্ক্যান হচ্ছে…</string>
+    <string name="channels_merge_phase_folders">ফোল্ডার কাঠামো মার্জ হচ্ছে…</string>
+    <string name="channels_merge_phase_copying">ফাইল কপি হচ্ছে (%1$d/%2$d)…</string>
+    <string name="channels_merge_phase_deleting_source">সোর্স ড্রাইভ মুছে ফেলা হচ্ছে…</string>
+    <string name="channels_merge_rate_limit_wait">টেলিগ্রাম রেট লিমিট — %1$d সেকেন্ড অপেক্ষা করা হচ্ছে…</string>
+    <string name="channels_merge_stats">কপি: %1$d · বাদ: %2$d · ব্যর্থ: %3$d</string>
+    <string name="channels_merge_source_deleted_note">সোর্স ড্রাইভটি টেলিগ্রাম থেকে মুছে ফেলা হয়েছে।</string>
+    <string name="channels_merge_pause_save">বিরতি ও সেভ</string>
+    <string name="channels_merge_retry_failed">ব্যর্থ ফাইল পুনরায় চেষ্টা</string>
+    <string name="channels_merge_snackbar_done">%1$dটি ফাইল মার্জ হয়েছে (%2$dটি ডুপ্লিকেট বাদ)</string>
 </resources>

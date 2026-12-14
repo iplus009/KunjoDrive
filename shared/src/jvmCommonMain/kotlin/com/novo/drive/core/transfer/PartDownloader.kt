@@ -42,6 +42,7 @@ class PartDownloader(
     fun download(fileId: String, encrypted: Boolean): Flow<PartDownloadEvent> = channelFlow {
         val parts = filePartDao.partsOf(fileId).sortedBy { it.partIndex }
         if (parts.isEmpty()) error("File has no parts on record")
+        validateContiguousParts(fileId, parts)
 
         val target = File(assemblyDir(), fileId)
         val stateFile = File(assemblyDir(), "$fileId.parts_done")
@@ -149,12 +150,15 @@ class PartDownloader(
             }
         }
 
-        // Cleanup state file upon 100% completion
+        // Ensure assembled target has exact expected byte length and clean up state file
         withContext(dispatchers.io) {
+            if (target.exists() && totalExpectedSize >= 0L && target.length() != totalExpectedSize) {
+                RandomAccessFile(target, "rw").use { it.setLength(totalExpectedSize) }
+            }
             stateFile.delete()
         }
 
-        trySend(PartDownloadEvent.Completed(target.absolutePath))
+        send(PartDownloadEvent.Completed(target.absolutePath))
     }
 
     suspend fun discardAssembly(fileId: String) {
@@ -164,16 +168,27 @@ class PartDownloader(
         }
     }
 
+    private fun validateContiguousParts(fileId: String, parts: List<FilePartEntity>) {
+        var expectedOffset = 0L
+        for (idx in parts.indices) {
+            val part = parts[idx]
+            check(part.partIndex == idx && part.plainOffset == expectedOffset && part.plainSize >= 0L) {
+                "Incomplete or non-contiguous part list for file $fileId at index $idx"
+            }
+            expectedOffset += part.plainSize
+        }
+    }
+
     private fun readCompletedParts(
         stateFile: File,
         target: File,
         totalExpectedSize: Long,
         validPartIndices: Set<Int>
     ): Set<Int> {
-        if (!target.exists() || target.length() <= 0L || !stateFile.exists() ||
-            (totalExpectedSize > 0L && target.length() > totalExpectedSize)
-        ) {
-            if (!target.exists() || target.length() <= 0L) stateFile.delete()
+        val oversized = totalExpectedSize > 0L && target.length() > totalExpectedSize
+        if (!target.exists() || target.length() <= 0L || !stateFile.exists() || oversized) {
+            if (target.exists()) target.delete()
+            if (stateFile.exists()) stateFile.delete()
             return emptySet()
         }
         return runCatching {

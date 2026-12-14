@@ -4,6 +4,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 
+val MIGRATION_21_22 = object : Migration(21, 22) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("DROP TABLE IF EXISTS `iplus_message_contacts`")
+        connection.execSQL("DROP TABLE IF EXISTS `iplus_message_messages`")
+        connection.execSQL("DROP TABLE IF EXISTS `iplus_message_groups`")
+    }
+}
+
 val MIGRATION_20_21 = object : Migration(20, 21) {
     override fun migrate(connection: SQLiteConnection) {
         // Composite index for the hottest list queries; avoids a full table scan + sort on every
@@ -344,18 +352,22 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
  */
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(connection: SQLiteConnection) {
-        connection.execSQL(
-            "ALTER TABLE storage_channels " +
-                    "ADD COLUMN defaultsSeeded INTEGER NOT NULL DEFAULT 0"
+        addColumnIfMissing(
+            connection,
+            table = "storage_channels",
+            column = "defaultsSeeded",
+            definition = "INTEGER NOT NULL DEFAULT 0"
         )
     }
 }
 
 val MIGRATION_2_3 = object : Migration(2, 3) {
     override fun migrate(connection: SQLiteConnection) {
-        connection.execSQL(
-            "ALTER TABLE storage_channels " +
-                    "ADD COLUMN remoteFileCount INTEGER NOT NULL DEFAULT 0"
+        addColumnIfMissing(
+            connection,
+            table = "storage_channels",
+            column = "remoteFileCount",
+            definition = "INTEGER NOT NULL DEFAULT 0"
         )
     }
 }
@@ -378,11 +390,29 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
                    title TEXT NOT NULL,
                    backupFolders TEXT NOT NULL DEFAULT '',
                    photoPath TEXT,
-                   defaultsSeeded INTEGER NOT NULL DEFAULT 0,
-                   remoteFileCount INTEGER NOT NULL DEFAULT 0,
                    addedAt INTEGER NOT NULL,
                    lastOpenedAt INTEGER NOT NULL
                )"""
         )
+    }
+}
+
+private fun addColumnIfMissing(
+    connection: SQLiteConnection,
+    table: String,
+    column: String,
+    definition: String
+) {
+    var exists = false
+    connection.prepare("PRAGMA table_info(`$table`)").use { stmt ->
+        while (stmt.step()) {
+            if (stmt.getText(1) == column) {
+                exists = true
+                break
+            }
+        }
+    }
+    if (!exists) {
+        connection.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $definition")
     }
 }

@@ -132,12 +132,16 @@ interface FileDao {
     @Query("SELECT COUNT(*) FROM files WHERE trashedAt IS NULL AND chatId IS :chatId")
     suspend fun fileCount(chatId: Long?): Int
 
+    @Query("DELETE FROM file_parts WHERE chatId = :chatId OR fileId IN (SELECT id FROM files WHERE chatId = :chatId)")
+    suspend fun deleteFilePartsForChat(chatId: Long)
+
     @Query("DELETE FROM files WHERE chatId = :chatId AND localPath IS NULL")
     suspend fun deleteRemoteOnlyInChat(chatId: Long): Int
 
     @Query(
         """UPDATE files SET chatId = NULL, messageId = NULL, remoteFileId = NULL,
-           remoteUniqueId = NULL, backupState = 'NONE' WHERE chatId = :chatId"""
+           remoteUniqueId = NULL, partCount = 0, remoteBase = NULL, backupState = 'NONE'
+           WHERE chatId = :chatId"""
     )
     suspend fun detachChat(chatId: Long): Int
 
@@ -320,6 +324,7 @@ interface FileDao {
         """UPDATE files SET chatId = :chatId, messageId = :messageId,
            remoteFileId = :remoteFileId, remoteUniqueId = :remoteUniqueId,
            iconFileId = COALESCE(:iconFileId, iconFileId),
+           isEncrypted = :isEncrypted,
            backupState = :state WHERE id = :id"""
     )
     suspend fun setRemoteMapping(
@@ -329,13 +334,14 @@ interface FileDao {
         remoteFileId: String?,
         remoteUniqueId: String?,
         state: BackupState,
-        iconFileId: String? = null
+        iconFileId: String? = null,
+        isEncrypted: Boolean = false
     )
 
     @Query(
         """UPDATE files
            SET messageId = NULL, remoteFileId = NULL, remoteUniqueId = NULL,
-               backupState = 'NONE'
+               partCount = 0, remoteBase = NULL, backupState = 'NONE'
            WHERE id = :id"""
     )
     suspend fun detachRemote(id: String)
@@ -353,7 +359,15 @@ interface FileDao {
     suspend fun moveToTrash(ids: List<String>, trashedAt: Long)
 
     @Query(
-        """UPDATE files SET folderId = preTrashFolderId, trashedAt = NULL, preTrashFolderId = NULL
+        """UPDATE files
+           SET folderId = CASE
+                   WHEN preTrashFolderId IS NOT NULL
+                        AND EXISTS(SELECT 1 FROM folders WHERE id = files.preTrashFolderId)
+                   THEN preTrashFolderId
+                   ELSE NULL
+               END,
+               trashedAt = NULL,
+               preTrashFolderId = NULL
            WHERE id IN (:ids)"""
     )
     suspend fun restoreFromTrash(ids: List<String>)
@@ -488,7 +502,8 @@ interface FileDao {
              AND chatId IS :chatId
              AND id NOT IN (
                SELECT fileId FROM transfers
-               WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED')
+               WHERE fileId IS NOT NULL
+                 AND state IN ('QUEUED', 'RUNNING', 'PAUSED')
              )"""
     )
     suspend fun queuedWithoutTransferFileIds(chatId: Long?): List<String>
@@ -500,11 +515,17 @@ interface FileDao {
                   MAX(f.modifiedAt) AS latestAt,
                   (SELECT c.id FROM files c
                      WHERE c.folderId IS f.folderId
+                       AND c.chatId IS :chatId
                        AND c.trashedAt IS NULL
                        AND c.category IN ('IMAGE', 'VIDEO')
                        AND (:showHidden = 1 OR c.isHidden = 0)
                        AND (:showArchived = 1 OR c.isArchived = 0)
-                     ORDER BY c.modifiedAt DESC LIMIT 1) AS coverFileId
+                     ORDER BY
+                       CASE WHEN c.localPath IS NOT NULL OR c.iconFileId IS NOT NULL OR c.isEncrypted = 0 THEN 0 ELSE 1 END ASC,
+                       CASE WHEN c.category = 'IMAGE' THEN 0 ELSE 1 END ASC,
+                       CASE WHEN c.localPath IS NOT NULL THEN 0 WHEN c.iconFileId IS NOT NULL THEN 1 ELSE 2 END ASC,
+                       c.modifiedAt DESC
+                     LIMIT 1) AS coverFileId
            FROM files f
            LEFT JOIN folders fo ON fo.id = f.folderId
            WHERE f.trashedAt IS NULL AND f.chatId IS :chatId
@@ -520,14 +541,22 @@ interface FileDao {
         chatId: Long?
     ): Flow<List<AlbumSummary>>
 
-    @Query("SELECT name FROM files WHERE folderId IS :folderId AND trashedAt IS NULL")
-    suspend fun namesInFolder(folderId: String?): List<String>
+    @Query(
+        """SELECT name FROM files
+           WHERE folderId IS :folderId AND chatId IS :chatId AND trashedAt IS NULL"""
+    )
+    suspend fun namesInFolder(folderId: String?, chatId: Long?): List<String>
 
     @Query(
         """SELECT name FROM files
-           WHERE folderId IS :folderId AND trashedAt IS NULL AND id != :excludeId"""
+           WHERE folderId IS :folderId AND chatId IS :chatId
+             AND trashedAt IS NULL AND id != :excludeId"""
     )
-    suspend fun namesInFolderExcluding(folderId: String?, excludeId: String): List<String>
+    suspend fun namesInFolderExcluding(
+        folderId: String?,
+        chatId: Long?,
+        excludeId: String
+    ): List<String>
 
     @Query(
         """SELECT * FROM files

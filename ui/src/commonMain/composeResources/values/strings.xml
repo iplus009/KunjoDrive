@@ -57,12 +57,15 @@
         <item quantity="one">%1$d more not shown</item>
         <item quantity="other">%1$d more not shown</item>
     </plurals>
+    <plurals name="home_live_transfers_more">
+        <item quantity="one">+%1$d more in queue</item>
+        <item quantity="other">+%1$d more in queue</item>
+    </plurals>
 
     <!-- Bottom navigation -->
     <string name="nav_files">Files</string>
     <string name="nav_gallery">Gallery</string>
     <string name="nav_home">Home</string>
-    <string name="nav_dewangram">DewanGram</string>
     <string name="nav_settings">Settings</string>
 
     <!-- Shared labels and dialogs -->
@@ -409,6 +412,7 @@
     <!-- Gallery -->
     <string name="album_not_in_folder">Not in a folder</string>
     <string name="gallery_albums_appear_organise_media">Albums appear as you organise media into folders.</string>
+    <string name="gallery_load_failed">Could not load media</string>
     <string name="gallery_no_albums">No albums</string>
     <string name="gallery_no_media">No media</string>
     <string name="gallery_photos_videos_appear_here">Photos and videos appear here after import or backup.</string>
@@ -640,6 +644,7 @@
 
     <!-- Settings: storage -->
     <string name="settings_auto_clear_trash">Auto-clear trash</string>
+    <string name="settings_auto_preview_limit">Auto-preview size limit</string>
     <string name="settings_cache_current_size">Currently %1$s</string>
     <string name="settings_cache_limit">Cache limit</string>
     <string name="settings_cached_previews_thumbnails_temporary">Cached previews, thumbnails, and temporary files will be removed. Your files and backups are not affected.</string>
@@ -948,6 +953,13 @@
         <item>After 3 months</item>
         <item>After a year</item>
     </string-array>
+    <string-array name="auto_preview_limit_labels">
+        <item>10 MB</item>
+        <item>25 MB (Default)</item>
+        <item>50 MB</item>
+        <item>100 MB</item>
+        <item>Unlimited</item>
+    </string-array>
     <string-array name="theme_labels">
         <item>Light</item>
         <item>Dark</item>
@@ -1000,4 +1012,65 @@
     <string name="common_next">Next</string>
     <string name="common_paste">Paste</string>
     <string name="common_search">Search</string>
+
+    <!-- Wave 3: Live Transfers & Cloud Share -->
+    <string name="home_live_transfers_view_all">View all</string>
+    <string name="transfer_stage_saving">Saving</string>
+    <string name="share_preparing_title">Preparing to share</string>
+    <string name="share_preparing_file_count">File %1$d of %2$d</string>
+    <string name="share_error_key_unavailable">Encryption key is unavailable. Restore your key backup to share this file.</string>
+    <string name="share_error_download_failed">Could not download file for sharing.</string>
+    <string name="share_error_decrypt_failed">Could not decrypt file for sharing.</string>
+    <string name="preview_copy_file_path">Copy file path</string>
+    <string name="preview_copied_file_path">Copied file path</string>
+    <string name="desktop_share_revealed_copied">Revealed file and copied path</string>
+
+    <!-- Wave 4: Cinema Video Player & HUD -->
+    <string name="player_capture_screenshot">Capture screenshot</string>
+    <string name="player_screenshot_saved">Frame captured! Saved to Gallery</string>
+    <string name="player_screenshot_failed">Could not capture screenshot</string>
+    <string name="player_fast_forward_2x">2x Fast-Forward</string>
+    <string name="player_tap_to_unlock">Tap to unlock</string>
+    <string name="player_boost_percent">Boost %1$d%%</string>
+    <string name="player_rotation_auto">Rotation: follow device</string>
+    <string name="player_rotation_landscape">Rotation: locked landscape</string>
+    <string name="player_rotation_portrait">Rotation: locked portrait</string>
+    <string name="player_scaling_fit">Scaling: fit</string>
+    <string name="player_scaling_zoom">Scaling: crop to fill</string>
+    <string name="player_scaling_fill">Scaling: stretch</string>
+    <string name="player_speed">Speed</string>
+    <string name="player_more">More options</string>
+
+    <!-- Wave 5: Onboarding New Drive & Channel Merge -->
+    <string name="onboarding_create_new_drive">Create new drive</string>
+    <string name="onboarding_create_drive_desc">Creates a fresh private Telegram channel for your files.</string>
+    <string name="onboarding_drive_label_optional">Drive name (optional)</string>
+    <string name="onboarding_merge_existing_drives">Merge existing drives</string>
+    <string name="onboarding_creating_drive">Creating drive…</string>
+    <string name="channels_merge_into_another">Merge into another drive</string>
+    <string name="channels_merge_title">Merge drives</string>
+    <string name="channels_merge_source_label">From drive</string>
+    <string name="channels_merge_target_label">Into drive</string>
+    <string name="channels_merge_description">Copies files server-side using zero download or upload bandwidth. Duplicate files are skipped automatically and folders are merged.</string>
+    <string name="channels_merge_delete_source">Delete source drive after merge</string>
+    <string name="channels_merge_delete_source_hint">Only deleted if every file copies with zero failures.</string>
+    <string name="channels_merge_start">Start merge</string>
+    <string name="channels_merge_resume">Resume merge</string>
+    <string name="channels_merge_resume_banner_title">Incomplete drive merge</string>
+    <string name="channels_merge_resume_banner_body">%1$d of %2$d files processed (%3$d copied)</string>
+    <string name="channels_merge_checkpoint_hint">Resumes from saved checkpoint (%1$d/%2$d already processed)</string>
+    <string name="channels_merge_progress_title">Merging drives</string>
+    <string name="channels_merge_completed_title">Merge complete</string>
+    <string name="channels_merge_completed_with_errors_title">Merge finished with errors</string>
+    <string name="channels_merge_failed_title">Merge failed</string>
+    <string name="channels_merge_phase_scanning">Scanning source and target drives…</string>
+    <string name="channels_merge_phase_folders">Merging folder structure…</string>
+    <string name="channels_merge_phase_copying">Copying files (%1$d/%2$d)…</string>
+    <string name="channels_merge_phase_deleting_source">Removing source drive…</string>
+    <string name="channels_merge_rate_limit_wait">Telegram rate limit — waiting %1$ds…</string>
+    <string name="channels_merge_stats">Copied: %1$d · Skipped: %2$d · Failed: %3$d</string>
+    <string name="channels_merge_source_deleted_note">Source drive was deleted from Telegram.</string>
+    <string name="channels_merge_pause_save">Pause &amp; save</string>
+    <string name="channels_merge_retry_failed">Retry failed</string>
+    <string name="channels_merge_snackbar_done">Merged %1$d files (%2$d duplicates skipped)</string>
 </resources>

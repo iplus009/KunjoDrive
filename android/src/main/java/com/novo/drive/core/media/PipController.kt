@@ -11,12 +11,20 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * A FLAG_SECURE window shows as black in picture-in-picture, so app lock and screenshot blocking
- * withdraw the feature.
+ * withdraw the feature. State is tracked per Activity host so closing a standalone player cannot
+ * clobber MainActivity's PiP state, and auto-PiP is blocked when playback is paused.
  */
-class PipController(context: Context) {
+class PipController internal constructor(private val supported: Boolean) {
 
-    private val supported =
+    constructor(context: Context) : this(
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    )
+
+    private val lock = Any()
+    private val states = linkedMapOf<Any, ActivityPipState>()
+    private val availableFlows = mutableMapOf<Any, MutableStateFlow<Boolean>>()
+    private val inPipFlows = mutableMapOf<Any, MutableStateFlow<Boolean>>()
+    private var activeHost: Any = DEFAULT_HOST
 
     private val _inPipMode = MutableStateFlow(false)
     val inPipMode: StateFlow<Boolean> = _inPipMode.asStateFlow()
@@ -24,34 +32,105 @@ class PipController(context: Context) {
     private val _available = MutableStateFlow(false)
     val available: StateFlow<Boolean> = _available.asStateFlow()
 
-    private var aspectRatio: Rational? = null
-    private var owner: Any? = null
-    private var secureWindow = false
+    fun setActiveHost(host: Any) {
+        synchronized(lock) {
+            activeHost = host
+            states.getOrPut(host) { ActivityPipState() }
+            refreshLocked(host)
+        }
+    }
+
+    fun unregister(host: Any) {
+        synchronized(lock) {
+            states.remove(host)
+            availableFlows.remove(host)
+            inPipFlows.remove(host)
+            if (activeHost == host) {
+                activeHost = states.keys.lastOrNull() ?: DEFAULT_HOST
+                refreshLocked(activeHost)
+            }
+        }
+    }
+
+    fun availableFor(host: Any): StateFlow<Boolean> = synchronized(lock) {
+        availableFlows.getOrPut(host) {
+            MutableStateFlow(states[host]?.canEnter(supported) == true)
+        }.asStateFlow()
+    }
+
+    fun inPipModeFor(host: Any): StateFlow<Boolean> = synchronized(lock) {
+        inPipFlows.getOrPut(host) {
+            MutableStateFlow(states[host]?.inPipMode == true)
+        }.asStateFlow()
+    }
 
     /** Several composed pages publish here, so only the owner of the current ratio may clear it. */
     fun offerVideo(owner: Any, ratio: Rational?) {
-        if (ratio == null) {
-            if (this.owner != owner) return
-            this.owner = null
-        } else {
-            this.owner = owner
+        offerVideo(activeHost, owner, ratio, isPlaying = ratio != null)
+    }
+
+    fun offerVideo(host: Any, owner: Any, ratio: Rational?, isPlaying: Boolean = true) {
+        synchronized(lock) {
+            val current = states[host] ?: ActivityPipState()
+            val updated = if (ratio == null) {
+                if (current.owner != owner) return
+                current.copy(owner = null, aspectRatio = null, isPlaying = false)
+            } else {
+                current.copy(owner = owner, aspectRatio = ratio, isPlaying = isPlaying)
+            }
+            states[host] = updated
+            refreshLocked(host)
         }
-        aspectRatio = ratio
-        refresh()
+    }
+
+    fun setPlaying(host: Any, owner: Any, isPlaying: Boolean) {
+        synchronized(lock) {
+            val current = states[host] ?: return
+            if (current.owner != owner) return
+            states[host] = current.copy(isPlaying = isPlaying)
+            refreshLocked(host)
+        }
     }
 
     fun setSecureWindow(secure: Boolean) {
-        secureWindow = secure
-        refresh()
+        setSecureWindow(activeHost, secure)
+    }
+
+    fun setSecureWindow(host: Any, secure: Boolean) {
+        synchronized(lock) {
+            val current = states[host] ?: ActivityPipState()
+            states[host] = current.copy(secureWindow = secure)
+            refreshLocked(host)
+        }
     }
 
     fun onModeChanged(inPip: Boolean) {
-        _inPipMode.value = inPip
+        onModeChanged(activeHost, inPip)
     }
 
-    fun enter(activity: Activity): Boolean {
-        if (!_available.value) return false
-        val ratio = aspectRatio ?: return false
+    fun onModeChanged(host: Any, inPip: Boolean) {
+        synchronized(lock) {
+            val current = states[host] ?: ActivityPipState()
+            states[host] = current.copy(inPipMode = inPip)
+            refreshLocked(host)
+        }
+    }
+
+    fun canEnter(host: Any): Boolean = synchronized(lock) {
+        states[host]?.canEnter(supported) == true
+    }
+
+    fun canAutoEnter(host: Any): Boolean = synchronized(lock) {
+        states[host]?.canAutoEnter(supported) == true
+    }
+
+    fun enter(activity: Activity, auto: Boolean = false): Boolean {
+        val ratio = synchronized(lock) {
+            val state = states[activity] ?: return false
+            val allowed = if (auto) state.canAutoEnter(supported) else state.canEnter(supported)
+            if (!allowed) return false
+            state.aspectRatio ?: return false
+        }
         return runCatching {
             activity.enterPictureInPictureMode(
                 PictureInPictureParams.Builder().setAspectRatio(ratio.clampedForPip()).build()
@@ -59,8 +138,34 @@ class PipController(context: Context) {
         }.getOrDefault(false)
     }
 
-    private fun refresh() {
-        _available.value = supported && !secureWindow && aspectRatio != null
+    private fun refreshLocked(host: Any) {
+        val state = states[host]
+        val isAvail = state?.canEnter(supported) == true
+        val isInPip = state?.inPipMode == true
+        availableFlows[host]?.value = isAvail
+        inPipFlows[host]?.value = isInPip
+        if (host == activeHost) {
+            _available.value = isAvail
+            _inPipMode.value = isInPip
+        }
+    }
+
+    internal data class ActivityPipState(
+        val owner: Any? = null,
+        val aspectRatio: Rational? = null,
+        val isPlaying: Boolean = false,
+        val secureWindow: Boolean = false,
+        val inPipMode: Boolean = false
+    ) {
+        fun canEnter(supported: Boolean): Boolean =
+            supported && !secureWindow && aspectRatio != null
+
+        fun canAutoEnter(supported: Boolean): Boolean =
+            canEnter(supported) && isPlaying
+    }
+
+    private companion object {
+        val DEFAULT_HOST = Any()
     }
 }
 

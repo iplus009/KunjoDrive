@@ -20,12 +20,12 @@ class FileWrappedKeyRepository(
      */
     @Synchronized
     override fun getOrCreate(name: String, sizeBytes: Int): ByteArray {
-        cache[name]?.let { return it }
+        cache[name]?.let { return it.copyOf() }
         val file = keyFile(name)
         if (file.exists()) {
             val stored = runCatching { cipher.decrypt(file.readBytes()) }.getOrNull()
             if (stored != null) {
-                cache[name] = stored
+                cache[name] = stored.copyOf()
                 return stored
             }
             SafeLog.w(TAG, "Wrapped key $name cannot be unwrapped on this device")
@@ -36,7 +36,7 @@ class FileWrappedKeyRepository(
         val fresh = ByteArray(sizeBytes).also(secureRandom::nextBytes)
         file.parentFile?.mkdirs()
         file.writeBytes(cipher.encrypt(fresh))
-        cache[name] = fresh
+        cache[name] = fresh.copyOf()
         return fresh
     }
 
@@ -49,13 +49,13 @@ class FileWrappedKeyRepository(
      */
     @Synchronized
     override fun get(name: String): ByteArray? {
-        cache[name]?.let { return it }
+        cache[name]?.let { return it.copyOf() }
         val file = keyFile(name)
         if (!file.exists()) return null
         return runCatching { cipher.decrypt(file.readBytes()) }
             .onFailure { SafeLog.w(TAG, "Wrapped key $name cannot be unwrapped") }
             .getOrNull()
-            ?.also { cache[name] = it }
+            ?.also { cache[name] = it.copyOf() }
     }
 
     @Synchronized
@@ -63,10 +63,11 @@ class FileWrappedKeyRepository(
 
     @Synchronized
     override fun store(name: String, key: ByteArray) {
+        val copy = key.copyOf()
         val file = keyFile(name)
         file.parentFile?.mkdirs()
-        file.writeBytes(cipher.encrypt(key))
-        cache[name] = key
+        file.writeBytes(cipher.encrypt(copy))
+        cache[name] = copy
     }
 
     private fun keyFile(name: String): File =

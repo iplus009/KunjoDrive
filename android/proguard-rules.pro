@@ -20,12 +20,13 @@
     native <methods>;
 }
 
-# Room entities are constructed reflectively by generated code.
+# Room entities, DAOs, and KMP database constructors are reached reflectively by generated code.
 -keep class com.novo.drive.data.local.entity.** { *; }
 -keep class com.novo.drive.data.local.dao.** { *; }
+-keep class com.novo.drive.data.local.database.** { *; }
 
 # kotlinx.serialization keeps generated serializers on the classes themselves.
--keepattributes *Annotation*, InnerClasses
+-keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.**
 -keepclassmembers class * {
     *** Companion;

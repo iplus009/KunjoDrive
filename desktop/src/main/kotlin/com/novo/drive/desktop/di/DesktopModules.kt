@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.novo.drive.core.bridge.MediaBridge
 import com.novo.drive.core.crypto.CredentialCipher
 import com.novo.drive.core.crypto.FileWrappedKeyRepository
 import com.novo.drive.core.crypto.KeyBackupCodec
@@ -57,6 +58,7 @@ import com.novo.drive.data.local.database.MIGRATION_18_19
 import com.novo.drive.data.local.database.MIGRATION_19_20
 import com.novo.drive.data.local.database.MIGRATION_1_2
 import com.novo.drive.data.local.database.MIGRATION_20_21
+import com.novo.drive.data.local.database.MIGRATION_21_22
 import com.novo.drive.data.local.database.MIGRATION_2_3
 import com.novo.drive.data.local.database.MIGRATION_3_4
 import com.novo.drive.data.local.database.MIGRATION_4_5
@@ -80,13 +82,14 @@ import com.novo.drive.desktop.files.DesktopLocalCopyDeleter
 import com.novo.drive.desktop.files.DesktopPendingShare
 import com.novo.drive.desktop.files.DesktopStandardFolderPaths
 import com.novo.drive.desktop.files.DesktopStoragePaths
+import com.novo.drive.desktop.media.DesktopIplusAudioPlayer
 import com.novo.drive.desktop.media.DesktopMediaMetadataExtractor
 import com.novo.drive.desktop.media.DesktopOcrExtractor
+import com.novo.drive.desktop.media.DesktopThumbnailMemoryCache
 import com.novo.drive.desktop.media.DesktopThumbnailStore
 import com.novo.drive.core.ocr.OcrExtractor
 import com.novo.drive.desktop.media.ExternalMediaPlayer
 import com.novo.drive.desktop.media.MediaStreamServer
-import com.novo.drive.desktop.media.NoopThumbnailMemoryCache
 import com.novo.drive.desktop.network.DesktopNetworkMonitor
 import com.novo.drive.desktop.permissions.DesktopPermissionChecker
 import com.novo.drive.desktop.power.DesktopPowerMonitor
@@ -148,9 +151,10 @@ val desktopModule = module {
     singleOf(::DesktopPendingShare) bind PendingShare::class
     singleOf(::DesktopLocalCopyDeleter) bind LocalCopyDeleter::class
     singleOf(::DesktopMediaMetadataExtractor) bind MediaMetadataExtractor::class
+    singleOf(::DesktopIplusAudioPlayer) bind MediaBridge::class
     singleOf(::DesktopOcrExtractor) bind OcrExtractor::class
     singleOf(::DesktopThumbnailStore) bind ThumbnailStore::class
-    singleOf(::NoopThumbnailMemoryCache) bind ThumbnailMemoryCache::class
+    singleOf(::DesktopThumbnailMemoryCache) bind ThumbnailMemoryCache::class
     singleOf(::CountingBackupSessionTracker) bind BackupSessionTracker::class
     singleOf(::DesktopTransferScheduler) bind TransferScheduler::class
     singleOf(::DesktopBackupResumeScheduler) bind BackupResumeScheduler::class
@@ -170,6 +174,7 @@ val desktopModule = module {
     }
     single<IplusDriveDatabase> {
         val storagePaths = get<AppStoragePaths>()
+        storagePaths.filesDir.mkdirs()
         Room.databaseBuilder<IplusDriveDatabase>(
             name = File(storagePaths.filesDir, "novodrive.db").absolutePath
         )
@@ -193,11 +198,11 @@ val desktopModule = module {
                 MIGRATION_17_18,
                 MIGRATION_18_19,
                 MIGRATION_19_20,
-                MIGRATION_20_21
+                MIGRATION_20_21,
+                MIGRATION_21_22
             )
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
             .build()
     }
-    single { get<IplusDriveDatabase>().iplusMessageDao() }
 }

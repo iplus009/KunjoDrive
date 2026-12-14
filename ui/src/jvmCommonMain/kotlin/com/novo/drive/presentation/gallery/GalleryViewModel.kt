@@ -1,8 +1,10 @@
 package com.novo.drive.presentation.gallery
 
 import com.novo.drive.core.common.AppError
+import com.novo.drive.core.files.ShareFilePreparer
 import com.novo.drive.presentation.common.UiText
 import com.novo.drive.presentation.common.toUiText
+import com.novo.drive.presentation.components.SharePreparationSession
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import com.novo.drive.domain.model.DriveFolder
@@ -70,11 +72,18 @@ class GalleryViewModel(
     private val settingsRepository: SettingsRepository,
     private val syncRepository: SyncRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
-    private val clipboard: IplusFileClipboard
+    private val clipboard: IplusFileClipboard,
+    shareFilePreparer: ShareFilePreparer
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
+
+    val shareSession = SharePreparationSession(
+        preparer = shareFilePreparer,
+        scope = viewModelScope,
+        onMessage = { _messages.tryEmit(it) }
+    )
 
     private fun report(error: AppError) {
         _messages.tryEmit(error.toUiText())
@@ -353,6 +362,15 @@ class GalleryViewModel(
         clearSelection()
         clipboard.cut(IplusCutItems(ids, emptyList()))
         _messages.tryEmit(UiText.Resource(Res.string.files_cut_count, ids.size))
+    }
+
+    fun shareSelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            shareSession.share(fileRepository.getFiles(ids))
+        }
     }
 
     fun trashSelected() {

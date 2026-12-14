@@ -267,6 +267,7 @@ val debMaintainerValue = providers.gradleProperty("debMaintainer")
     .orElse("mhofficial2020@gmail.com")
 
 val ciBuild = providers.gradleProperty("ciBuild").isPresent
+val distPackageName = if (ciBuild) "KunjoDrive CI" else "KunjoDrive"
 
 compose.desktop {
     application {
@@ -276,7 +277,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Dmg)
             appResourcesRootDir.set(layout.buildDirectory.dir("appResources"))
-            packageName = if (ciBuild) "KunjoDrive CI" else "KunjoDrive"
+            packageName = distPackageName
             packageVersion = libs.versions.appVersion.get()
                 .split(".")
                 .let { parts -> (parts + List(3) { "0" }).take(3) }
@@ -347,7 +348,7 @@ val packageDebUser = tasks.register("packageDebUser") {
     group = "distribution"
     dependsOn("createDistributable")
     notCompatibleWithConfigurationCache("runs jpackage and dpkg-deb from a doLast closure")
-    val appImage = layout.buildDirectory.dir("compose/binaries/main/app/KunjoDrive")
+    val appImage = layout.buildDirectory.dir("compose/binaries/main/app/$distPackageName")
     val destDir = layout.buildDirectory.dir("deb")
     val workDir = layout.buildDirectory.dir("debwork")
     val javaHome = providers.gradleProperty("desktopJavaHome").orNull
@@ -357,6 +358,9 @@ val packageDebUser = tasks.register("packageDebUser") {
     inputs.dir(appImage)
     outputs.file(debFile)
     doLast {
+        // jpackage refuses to overwrite an existing .deb on incremental rebuilds.
+        debFile.get().asFile.delete()
+        destDir.get().asFile.mkdirs()
         providers.exec {
             commandLine(
                 jpackage.absolutePath,
@@ -444,7 +448,7 @@ val packageAppImage = tasks.register("packageAppImage") {
     description = "Builds a portable x86_64 AppImage with libVLC bundled, using linuxdeploy and appimagetool"
     group = "distribution"
     dependsOn("createDistributable")
-    val appImage = layout.buildDirectory.dir("compose/binaries/main/app/KunjoDrive").map { it.asFile }
+    val appImage = layout.buildDirectory.dir("compose/binaries/main/app/$distPackageName").map { it.asFile }
     val packaging = layout.projectDirectory.dir("packaging/linux")
     val script = packaging.file("build-appimage.sh").asFile
     val icon = layout.projectDirectory.file("icons/NovoDrive.png").asFile

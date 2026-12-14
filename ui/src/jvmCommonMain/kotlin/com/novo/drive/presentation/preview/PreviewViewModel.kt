@@ -18,6 +18,7 @@ import com.novo.drive.resources.preview_removed_favorites
 import com.novo.drive.resources.preview_unarchived
 import com.novo.drive.resources.preview_unhidden
 import com.novo.drive.core.files.DeleteConsentRequest
+import com.novo.drive.core.files.ShareFilePreparer
 import com.novo.drive.core.common.AppResult
 import com.novo.drive.domain.model.FileQuerySpec
 import com.novo.drive.domain.model.DriveFile
@@ -31,6 +32,7 @@ import com.novo.drive.domain.repository.TransferRepository
 import com.novo.drive.domain.repository.TrashRepository
 import com.novo.drive.presentation.common.UiText
 import com.novo.drive.presentation.common.toUiText
+import com.novo.drive.presentation.components.SharePreparationSession
 import com.novo.drive.presentation.navigation.Route
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -57,7 +59,8 @@ class PreviewViewModel(
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
     private val settingsRepository: SettingsRepository,
-    private val contentResolver: PreviewContentResolver
+    private val contentResolver: PreviewContentResolver,
+    shareFilePreparer: ShareFilePreparer
 ) : ViewModel() {
 
     private val route: Route.Preview = savedStateHandle.toRoute()
@@ -67,6 +70,14 @@ class PreviewViewModel(
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
+
+    val shareSession = SharePreparationSession(
+        preparer = shareFilePreparer,
+        scope = viewModelScope,
+        onMessage = { _messages.tryEmit(it) }
+    )
+
+    fun share(file: DriveFile) = shareSession.share(listOf(file))
 
     private val _infoTarget = MutableStateFlow<DriveFile?>(null)
     val infoTarget: StateFlow<DriveFile?> = _infoTarget.asStateFlow()
@@ -153,6 +164,10 @@ class PreviewViewModel(
     val preferredSubtitleLanguage: StateFlow<String> = settingsRepository.preferences
         .map { it.preferredSubtitleLanguage }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+
+    val screenCaptureProtected: StateFlow<Boolean> = settingsRepository.preferences
+        .map { it.appLockEnabled || it.blockScreenCapture }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun setPreferredAudioLanguage(language: String) {
         viewModelScope.launch {

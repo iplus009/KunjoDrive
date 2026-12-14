@@ -1,23 +1,29 @@
 package com.novo.drive.presentation.applock
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,11 +37,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.novo.drive.presentation.components.glass.GlassActionIconButton
-import com.novo.drive.presentation.components.glass.LiquidGlassButton
-import com.novo.drive.presentation.components.glass.LiquidGlassSurface
+import com.novo.drive.presentation.components.craft.CraftCard
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.platform.LocalDeviceOwnerGate
-import com.novo.drive.presentation.theme.IplusTheme
+import com.novo.drive.presentation.theme.KunjoTheme
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.lock_prompt_title
 import com.novo.drive.resources.lock_screen_title
@@ -46,7 +53,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun LockScreen(onUnlocked: () -> Unit) {
     val deviceOwnerGate = LocalDeviceOwnerGate.current
-    val palette = IplusTheme.palette
+    val palette = KunjoTheme.palette
     var statusText by remember { mutableStateOf<String?>(null) }
     var promptTrigger by remember { mutableIntStateOf(0) }
     val promptTitle = stringResource(Res.string.lock_prompt_title)
@@ -66,41 +73,45 @@ fun LockScreen(onUnlocked: () -> Unit) {
             .fillMaxSize()
             .background(palette.backgroundBrush)
             .safeDrawingPadding()
-            .padding(24.dp),
+            .padding(CraftSpacing.Xl),
         contentAlignment = Alignment.Center
     ) {
-        LiquidGlassSurface(
+        CraftCard(
             modifier = Modifier
                 .widthIn(max = 380.dp)
                 .fillMaxWidth(),
-            shape = RoundedCornerShape(30.dp),
-            glowColor = palette.accentPrimary
+            contentPadding = PaddingValues(CraftSpacing.Xl)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(32.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                GlassActionIconButton(
-                    icon = Icons.Filled.Lock,
+                Surface(
                     onClick = { promptTrigger++ },
-                    size = 68.dp,
-                    shape = RoundedCornerShape(22.dp),
-                    tint = palette.accentPrimary,
-                    glowColor = palette.accentPrimary
-                )
-                Spacer(Modifier.height(22.dp))
+                    shape = CraftShapes.Card,
+                    color = palette.surfaceColor,
+                    border = BorderStroke(CraftSizes.Hairline, palette.surfaceBorder),
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = palette.accentPrimary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(CraftSpacing.Lg))
                 Text(
                     text = stringResource(Res.string.lock_screen_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
                 statusText?.let { message ->
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(CraftSpacing.Xs))
                     Text(
                         text = message,
                         style = MaterialTheme.typography.bodyMedium,
@@ -108,23 +119,27 @@ fun LockScreen(onUnlocked: () -> Unit) {
                         textAlign = TextAlign.Center
                     )
                 }
-                Spacer(Modifier.height(28.dp))
-                LiquidGlassButton(
+                Spacer(Modifier.height(CraftSpacing.Xl))
+                Button(
                     onClick = { promptTrigger++ },
-                    accentColor = palette.accentPrimary,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = CraftShapes.Pill,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accentPrimary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = CraftSizes.MinTouchTarget)
                 ) {
                     Icon(
-                        Icons.Filled.Fingerprint,
+                        imageVector = Icons.Filled.Fingerprint,
                         contentDescription = null,
-                        tint = palette.accentPrimary
+                        modifier = Modifier.size(CraftSizes.IconMd)
                     )
-                    Spacer(Modifier.size(8.dp))
+                    Spacer(Modifier.width(CraftSpacing.Xs))
                     Text(
                         text = stringResource(Res.string.lock_unlock),
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
             }

@@ -72,6 +72,8 @@ class DesktopTelegramClient(
 
     @Volatile
     private var databaseDropped = false
+
+    @Volatile
     private var clientGeneration = 0
 
     private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Uninitialized)
@@ -89,10 +91,11 @@ class DesktopTelegramClient(
 
     override suspend fun start(credentials: TelegramCredentials) {
         clientMutex.withLock {
+            val credentialsChanged = this.credentials != null && this.credentials != credentials
             this.credentials = credentials
             val failed = _authState.value is TelegramAuthState.Failed
-            if (client == null || failed || _authState.value == TelegramAuthState.Closed) {
-                if (failed) {
+            if (client == null || failed || credentialsChanged || _authState.value == TelegramAuthState.Closed) {
+                if (failed || credentialsChanged) {
                     client?.let { stale -> runCatching { stale.send(TdApi.Close()) { } } }
                     client = null
                 }
@@ -148,6 +151,7 @@ class DesktopTelegramClient(
 
     private fun handleAuthorizationState(generation: Int, state: TdApi.AuthorizationState) {
         SafeLog.d(TAG, "Auth state ${state::class.simpleName} gen=$generation/$clientGeneration")
+        if (generation != clientGeneration) return
         when (state) {
             is TdApi.AuthorizationStateWaitTdlibParameters ->
                 scope.launch { sendTdlibParameters() }
@@ -246,8 +250,22 @@ class DesktopTelegramClient(
                 if (result.code == WRONG_DATABASE_KEY_CODE && !databaseDropped) {
                     databaseDropped = true
                     SafeLog.w(TAG, "Dropping a session database this device cannot open")
-                    base.deleteRecursively()
-                    scope.launch { sendTdlibParameters() }
+                    scope.launch {
+                        // Close the TDLib instance before deleting files so Windows releases file locks.
+                        runCatching { sendVia(activeClient, TdApi.Close()) }
+                        withTimeoutOrNull(CLOSE_WAIT_LIMIT_MS.milliseconds) {
+                            _authState.first { it == TelegramAuthState.Closed }
+                        }
+                        base.deleteRecursively()
+                        val currentCreds = credentials
+                        if (currentCreds != null) {
+                            clientMutex.withLock {
+                                client = null
+                                parametersReady = false
+                            }
+                            start(currentCreds)
+                        }
+                    }
                 } else {
                     _authState.value = TelegramAuthState.Failed(result.message)
                 }
@@ -332,6 +350,7 @@ class DesktopTelegramClient(
         clientMutex.withLock {
             client = null
             parametersReady = false
+            databaseDropped = false
         }
         File(storagePaths.filesDir, "tdlib").deleteRecursively()
         start(current)
@@ -371,6 +390,8 @@ class DesktopTelegramClient(
         clientMutex.withLock {
             client = null
             credentials = null
+            parametersReady = false
+            databaseDropped = false
             _authState.value = TelegramAuthState.Closed
         }
         File(storagePaths.filesDir, "tdlib").deleteRecursively()
@@ -528,6 +549,7 @@ class DesktopTelegramClient(
         caption: String
     ): RemoteDocument {
         awaitAuthorized()
+        ownWrites.wroteCaption(messageId, caption)
         val edited = paced {
             send<TdApi.Message>(
                 TdApi.EditMessageMedia(
@@ -541,6 +563,7 @@ class DesktopTelegramClient(
                 )
             )
         }
+        ownWrites.wroteCaption(edited.id, caption)
         return edited.toRemoteDocument()
             ?: throw TelegramException(500, "Edited message is not a document")
     }
@@ -615,15 +638,28 @@ class DesktopTelegramClient(
         return if (trimmed.isEmpty()) STORAGE_CHAT_TITLE else "$STORAGE_CHAT_TITLE $trimmed"
     }
 
-    private fun isDriveTitle(title: String): Boolean =
-        title == STORAGE_CHAT_TITLE || title.startsWith("$STORAGE_CHAT_TITLE ") ||
-        title == "NovoDrive" || title.startsWith("NovoDrive ") ||
-        title == "নভো ড্রাইভ" || title.startsWith("নভো ড্রাইভ ")
+    private fun isDriveTitle(title: String): Boolean {
+        val clean = title.trim()
+        return DRIVE_TITLE_PREFIXES.any { prefix ->
+            clean.equals(prefix, ignoreCase = true) ||
+                clean.startsWith("$prefix ", ignoreCase = true)
+        }
+    }
 
     private suspend fun awaitAuthorized() {
         if (_authState.value == TelegramAuthState.Ready) return
-        withTimeoutOrNull(AUTH_WAIT_MS.milliseconds) {
-            authState.first { it == TelegramAuthState.Ready }
+        val ready = withTimeoutOrNull(AUTH_WAIT_MS.milliseconds) {
+            authState.first {
+                it == TelegramAuthState.Ready ||
+                    it is TelegramAuthState.Failed ||
+                    it == TelegramAuthState.Closed ||
+                    it == TelegramAuthState.LoggingOut
+            }
+        }
+        if (ready != TelegramAuthState.Ready) {
+            val state = _authState.value
+            val detail = (state as? TelegramAuthState.Failed)?.message ?: state::class.simpleName
+            throw TelegramException(401, "Telegram client not authorized: $detail")
         }
     }
 
@@ -638,7 +674,7 @@ class DesktopTelegramClient(
         val knownIds = known.map { it.chatId }.toSet()
 
         val candidates = LinkedHashSet<Long>()
-        for (query in listOf(STORAGE_CHAT_TITLE, "NovoDrive")) {
+        for (query in DRIVE_TITLE_PREFIXES) {
             runCatching { send(TdApi.SearchChatsOnServer(query, null, CHAT_SEARCH_LIMIT)) }
                 .getOrNull()?.chatIds?.forEach { candidates.add(it) }
         }
@@ -693,19 +729,25 @@ class DesktopTelegramClient(
         )
     ).totalCount
 
-    private suspend fun isStorageChat(chatId: Long): Boolean = runCatching {
+    private suspend fun isStorageChat(chatId: Long): Boolean = try {
         val chat = send(TdApi.GetChat(chatId))
         SafeLog.d(TAG, "Validating stored storage chat")
-        val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching false
-        if (!type.isChannel) return@runCatching false
+        val type = chat.type as? TdApi.ChatTypeSupergroup ?: return false
+        if (!type.isChannel) return false
         val fullInfo = send(TdApi.GetSupergroupFullInfo(type.supergroupId))
-        if (fullInfo.description.contains(STORAGE_CHAT_MARKER)) return@runCatching true
-        if (!isDriveTitle(chat.title)) return@runCatching false
-        if (!isOwnPrivateChannel(type.supergroupId)) return@runCatching false
+        if (fullInfo.description.contains(STORAGE_CHAT_MARKER)) return true
+        if (!isDriveTitle(chat.title)) return false
+        if (!isOwnPrivateChannel(type.supergroupId)) return false
         writeMarker(chatId, fullInfo.description)
         true
-    }.onFailure { SafeLog.d(TAG, "Stored storage chat rejected: ${it.message}") }
-        .getOrDefault(false)
+    } catch (e: TelegramException) {
+        if (e.code == 400 || e.code == 403 || e.code == 404) {
+            SafeLog.d(TAG, "Stored storage chat rejected: ${e.message}")
+            false
+        } else {
+            throw e
+        }
+    }
 
     private suspend fun isOwnPrivateChannel(supergroupId: Long): Boolean = runCatching {
         val supergroup = send(TdApi.GetSupergroup(supergroupId))
@@ -733,12 +775,14 @@ class DesktopTelegramClient(
     private suspend fun findStorageChat(): Long? {
         val candidates = LinkedHashSet<Long>()
 
-        runCatching { send(TdApi.SearchChatsOnServer(STORAGE_CHAT_TITLE, null, CHAT_SEARCH_LIMIT)) }
-            .onFailure { SafeLog.d(TAG, "Server chat search failed: ${it.message}") }
-            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
-        runCatching { send(TdApi.SearchChats(STORAGE_CHAT_TITLE, null, CHAT_SEARCH_LIMIT)) }
-            .onFailure { SafeLog.d(TAG, "Local chat search failed: ${it.message}") }
-            .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+        for (query in DRIVE_TITLE_PREFIXES) {
+            runCatching { send(TdApi.SearchChatsOnServer(query, null, CHAT_SEARCH_LIMIT)) }
+                .onFailure { SafeLog.d(TAG, "Server chat search failed: ${it.message}") }
+                .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+            runCatching { send(TdApi.SearchChats(query, null, CHAT_SEARCH_LIMIT)) }
+                .onFailure { SafeLog.d(TAG, "Local chat search failed: ${it.message}") }
+                .getOrNull()?.chatIds?.forEach { candidates.add(it) }
+        }
 
         matchStorageChat(candidates)?.let { return it }
 
@@ -761,7 +805,7 @@ class DesktopTelegramClient(
             runCatching {
                 val chat = send(TdApi.GetChat(chatId))
                 val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
-                if (!type.isChannel || chat.title != STORAGE_CHAT_TITLE) {
+                if (!type.isChannel || !isDriveTitle(chat.title)) {
                     null
                 } else {
                     chatId to type.supergroupId
@@ -811,7 +855,7 @@ class DesktopTelegramClient(
         for (chatId in chatIds) {
             val adopted = runCatching {
                 val chat = send(TdApi.GetChat(chatId))
-                if (chat.title != STORAGE_CHAT_TITLE) return@runCatching null
+                if (!isDriveTitle(chat.title)) return@runCatching null
                 val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@runCatching null
                 if (!type.isChannel) return@runCatching null
                 if (!isOwnPrivateChannel(type.supergroupId)) return@runCatching null
@@ -833,6 +877,9 @@ class DesktopTelegramClient(
         caption: String,
         thumbnailPath: String?
     ): Flow<TelegramUploadEvent> = callbackFlow<TelegramUploadEvent> {
+        validateUploadInputs(localPath, caption, thumbnailPath)
+        awaitAuthorized()
+        val startGeneration = clientGeneration
         val thumbnail = thumbnailPath?.let {
             TdApi.InputThumbnail(TdApi.InputFileLocal(it), THUMBNAIL_EDGE, THUMBNAIL_EDGE)
         }
@@ -840,12 +887,26 @@ class DesktopTelegramClient(
             TdApi.InputDocument(TdApi.InputFileLocal(localPath), thumbnail, true),
             TdApi.FormattedText(caption, emptyArray())
         )
-        var finished = false
-        var sentMessageId: Long
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sentMessageId = java.util.concurrent.atomic.AtomicLong(0L)
         var lastReportedBytes = -1L
         val subscribed = CompletableDeferred<Unit>()
         val pendingMessageId = CompletableDeferred<Long>()
         val pendingFile = CompletableDeferred<Int?>()
+
+        val authWatcher = launch {
+            authState.collect { state ->
+                val generationChanged = clientGeneration != startGeneration
+                val authLost = state is TelegramAuthState.Failed ||
+                    state == TelegramAuthState.Closed ||
+                    state == TelegramAuthState.LoggingOut ||
+                    state == TelegramAuthState.Uninitialized
+                if ((generationChanged || authLost) && finished.compareAndSet(false, true)) {
+                    val detail = (state as? TelegramAuthState.Failed)?.message ?: state::class.simpleName
+                    close(TelegramException(503, "Telegram client closed or restarted during upload: $detail"))
+                }
+            }
+        }
 
         val job = launch {
             updates.onSubscription { subscribed.complete(Unit) }.collect { update ->
@@ -866,15 +927,13 @@ class DesktopTelegramClient(
                     }
 
                     is TdApi.UpdateMessageSendSucceeded -> {
-                        if (update.oldMessageId == pendingId) {
-                            sentMessageId = update.message.id
+                        if (update.oldMessageId == pendingId && finished.compareAndSet(false, true)) {
+                            sentMessageId.set(update.message.id)
                             val document = update.message.toRemoteDocument()
                             if (document != null) {
-                                finished = true
-                                trySend(TelegramUploadEvent.Completed(document))
+                                send(TelegramUploadEvent.Completed(document))
                                 close()
                             } else {
-                                finished = true
                                 close(
                                     TelegramException(500, "Sent message is not a document")
                                 )
@@ -883,11 +942,12 @@ class DesktopTelegramClient(
                     }
 
                     is TdApi.UpdateMessageSendFailed -> {
-                        if (update.oldMessageId == pendingId) {
-                            finished = true
-                            close(
-                                TelegramException.from(update.error.code, update.error.message)
-                            )
+                        if (update.oldMessageId == pendingId && finished.compareAndSet(false, true)) {
+                            val error = TelegramException.from(update.error.code, update.error.message)
+                            if (error.isRateLimit) {
+                                pacer.recordFloodWait(error.retryAfterSeconds)
+                            }
+                            close(error)
                         }
                     }
                 }
@@ -897,16 +957,18 @@ class DesktopTelegramClient(
         subscribed.await()
         val pending: TdApi.Message =
             paced { send(TdApi.SendMessage(chatId, null, null, null, null, content)) }
-        sentMessageId = pending.id
+        sentMessageId.set(pending.id)
         pendingFile.complete((pending.content as? TdApi.MessageDocument)?.document?.document?.id)
         pendingMessageId.complete(pending.id)
         trySend(TelegramUploadEvent.Started(pending.id))
 
         awaitClose {
+            authWatcher.cancel()
             job.cancel()
-            if (!finished) {
+            val msgId = sentMessageId.get()
+            if (!finished.get() && msgId != 0L) {
                 client?.send(
-                    TdApi.DeleteMessages(chatId, longArrayOf(sentMessageId), true)
+                    TdApi.DeleteMessages(chatId, longArrayOf(msgId), true)
                 ) { }
             }
         }
@@ -919,6 +981,8 @@ class DesktopTelegramClient(
         mimeType: String,
         caption: String
     ): RemoteDocument {
+        validateCaptionLength(caption)
+        awaitAuthorized()
         val content = TdApi.InputMessageDocument(
             TdApi.InputDocument(TdApi.InputFileRemote(remoteFileId), null, false),
             TdApi.FormattedText(caption, emptyArray())
@@ -949,8 +1013,11 @@ class DesktopTelegramClient(
                 sent.message.toRemoteDocument()
                     ?: throw TelegramException(500, "Copied message is not a document")
 
-            is TdApi.UpdateMessageSendFailed ->
-                throw TelegramException.from(sent.error.code, sent.error.message)
+            is TdApi.UpdateMessageSendFailed -> {
+                val error = TelegramException.from(sent.error.code, sent.error.message)
+                if (error.isRateLimit) pacer.recordFloodWait(error.retryAfterSeconds)
+                throw error
+            }
 
             is TdApi.Message -> sent.toRemoteDocument()
                 ?: throw TelegramException(500, "Copy did not complete")
@@ -959,48 +1026,10 @@ class DesktopTelegramClient(
         }
     }
 
-    override suspend fun sendTextMessage(chatId: Long, text: String): Long? {
-        awaitAuthorized()
-        val content = TdApi.InputMessageText(
-            TdApi.FormattedText(text, emptyArray()),
-            null,
-            true
-        )
-        val subscribed = CompletableDeferred<Unit>()
-        val pendingMessageId = CompletableDeferred<Long>()
-        // Same as copyDocument: the SendMessage reply is only a local pending copy, so wait for
-        // Telegram's own verdict instead of reporting success too early.
-        val sent = coroutineScope {
-            val outcome = async {
-                withTimeoutOrNull(COPY_TIMEOUT_MS.milliseconds) {
-                    updates.onSubscription { subscribed.complete(Unit) }.first { update ->
-                        val pendingId = pendingMessageId.await()
-                        (update is TdApi.UpdateMessageSendSucceeded &&
-                                update.oldMessageId == pendingId) ||
-                                (update is TdApi.UpdateMessageSendFailed &&
-                                        update.oldMessageId == pendingId)
-                    }
-                }
-            }
-            subscribed.await()
-            val pending: TdApi.Message =
-                paced { send(TdApi.SendMessage(chatId, null, null, null, null, content)) }
-            pendingMessageId.complete(pending.id)
-            outcome.await() ?: pending
-        }
-        return when (sent) {
-            is TdApi.UpdateMessageSendSucceeded -> sent.message.id
-            is TdApi.UpdateMessageSendFailed ->
-                throw TelegramException.from(sent.error.code, sent.error.message)
-            // shortcut: timed out while TDLib still retries in the background; treated as sent.
-            is TdApi.Message -> sent.id
-            else -> throw TelegramException(500, "Send did not complete")
-        }
-    }
-
     @OptIn(DelicateCoroutinesApi::class)
     override fun downloadDocument(remoteFileId: String): Flow<TelegramDownloadEvent> =
         callbackFlow<TelegramDownloadEvent> {
+            val completed = java.util.concurrent.atomic.AtomicBoolean(false)
             val subscribed = CompletableDeferred<Unit>()
             val downloadedFileId = CompletableDeferred<Int>()
 
@@ -1012,10 +1041,10 @@ class DesktopTelegramClient(
                         val local = update.file.local
                         val readyPath = update.file.readyPath()
                         if (readyPath != null) {
-                            trySend(
-                                TelegramDownloadEvent.Completed(readyPath, update.file.size)
-                            )
-                            close()
+                            if (completed.compareAndSet(false, true)) {
+                                send(TelegramDownloadEvent.Completed(readyPath, update.file.size))
+                                close()
+                            }
                         } else {
                             trySend(
                                 TelegramDownloadEvent.Progress(
@@ -1034,8 +1063,10 @@ class DesktopTelegramClient(
             downloadedFileId.complete(fileId)
 
             file.readyPath()?.let { path ->
-                trySend(TelegramDownloadEvent.Completed(path, file.size))
-                close()
+                if (completed.compareAndSet(false, true)) {
+                    send(TelegramDownloadEvent.Completed(path, file.size))
+                    close()
+                }
             }
 
             if (!isClosedForSend) {
@@ -1045,49 +1076,68 @@ class DesktopTelegramClient(
                 val started: TdApi.File =
                     send(TdApi.DownloadFile(fileId, DOWNLOAD_PRIORITY, 0, 0, false))
                 started.readyPath()?.let { path ->
-                    trySend(TelegramDownloadEvent.Completed(path, started.size))
-                    close()
-                }
-            }
-
-            val resumer = launch {
-                while (true) {
-                    delay(DOWNLOAD_RESUME_INTERVAL_MS)
-                    val current = runCatching { send<TdApi.File>(TdApi.GetFile(fileId)) }.getOrNull()
-                        ?: continue
-                    if (current.local?.isDownloadingCompleted == true) break
-                    if (current.local?.isDownloadingActive != true) {
-                        runCatching {
-                            send<TdApi.File>(
-                                TdApi.DownloadFile(fileId, DOWNLOAD_PRIORITY, 0, 0, false)
-                            )
-                        }
+                    if (completed.compareAndSet(false, true)) {
+                        send(TelegramDownloadEvent.Completed(path, started.size))
+                        close()
                     }
                 }
             }
 
+            val resumer = if (!isClosedForSend) {
+                launch {
+                    while (!completed.get()) {
+                        delay(DOWNLOAD_RESUME_INTERVAL_MS)
+                        val current = runCatching { send<TdApi.File>(TdApi.GetFile(fileId)) }.getOrNull()
+                            ?: continue
+                        val readyPath = current.readyPath()
+                        if (readyPath != null) {
+                            if (completed.compareAndSet(false, true)) {
+                                send(TelegramDownloadEvent.Completed(readyPath, current.size))
+                                close()
+                            }
+                            break
+                        }
+                        if (current.local?.isDownloadingCompleted == true) {
+                            // TDLib thinks it is complete but the local file disappeared; re-download.
+                            runCatching { send<TdApi.Ok>(TdApi.DeleteFile(fileId)) }
+                            runCatching {
+                                send<TdApi.File>(
+                                    TdApi.DownloadFile(fileId, DOWNLOAD_PRIORITY, 0, 0, false)
+                                )
+                            }
+                            continue
+                        }
+                        if (current.local?.isDownloadingActive != true) {
+                            runCatching {
+                                send<TdApi.File>(
+                                    TdApi.DownloadFile(fileId, DOWNLOAD_PRIORITY, 0, 0, false)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                null
+            }
+
             awaitClose {
-                resumer.cancel()
+                resumer?.cancel()
                 job.cancel()
-                client?.send(TdApi.CancelDownloadFile(fileId, true)) { }
+                if (!completed.get()) {
+                    client?.send(TdApi.CancelDownloadFile(fileId, false)) { }
+                }
             }
         }.buffer(capacity = 64)
 
     override suspend fun fetchThumbnail(chatId: Long, messageId: Long): ByteArray? {
         val message = runCatching { send(TdApi.GetMessage(chatId, messageId)) }.getOrNull()
             ?: return null
-        val document = (message.content as? TdApi.MessageDocument)?.document ?: return null
-
-        document.thumbnail?.file?.let { thumbnailFile ->
-            val downloaded = runCatching {
-                send(TdApi.DownloadFile(thumbnailFile.id, THUMBNAIL_PRIORITY, 0, 0, true))
-            }.getOrNull()
-            val path = downloaded?.local?.path?.takeIf { it.isNotEmpty() }
-            if (path != null) {
-                runCatching { File(path).readBytes() }.getOrNull()?.let { return it }
-            }
-        }
-        return document.minithumbnail?.data
+        val thumbnailFile = selectThumbnailFile(message.content) ?: return null
+        val downloaded = runCatching {
+            send(TdApi.DownloadFile(thumbnailFile.id, THUMBNAIL_PRIORITY, 0, 0, true))
+        }.getOrNull()
+        val path = downloaded?.local?.path?.takeIf { it.isNotEmpty() } ?: return null
+        return runCatching { File(path).readBytes() }.getOrNull()
     }
 
     private suspend fun remoteFile(remoteFileId: String): TdApi.File = try {
@@ -1244,27 +1294,6 @@ class DesktopTelegramClient(
         send<TdApi.Ok>(TdApi.CloseChat(chatId))
     }
 
-    /**
-     * Creates (or retrieves) a private chat with a Telegram user by their user ID.
-     * Used by DewanGram to resolve a [telegramUserId] → [chatId] for sending messages.
-     */
-    override suspend fun createPrivateChat(userId: Long): Long {
-        awaitAuthorized()
-        val chat = send<TdApi.Chat>(TdApi.CreatePrivateChat(userId, false))
-        return chat.id
-    }
-
-    override suspend fun resolvePrivateChatByUsername(username: String, expectedUserId: Long): Long? {
-        awaitAuthorized()
-        val clean = username.trim().removePrefix("@")
-        if (clean.length < 5 || clean.startsWith("user_")) return null
-        val chat = runCatching { paced { send<TdApi.Chat>(TdApi.SearchPublicChat(clean)) } }.getOrNull()
-            ?: return null
-        val privateType = chat.type as? TdApi.ChatTypePrivate ?: return null
-        if (expectedUserId > 0L && privateType.userId != expectedUserId) return null
-        return chat.id.takeIf { it != 0L }
-    }
-
     private fun TdApi.MessageContent.captionText(): String? = when (this) {
         is TdApi.MessageDocument -> caption?.text
         is TdApi.MessageAudio -> caption?.text
@@ -1274,12 +1303,35 @@ class DesktopTelegramClient(
         else -> null
     }
 
+    private fun validateCaptionLength(caption: String) {
+        if (caption.length > MAX_CAPTION_LENGTH) {
+            throw TelegramException(
+                400,
+                "Caption exceeds $MAX_CAPTION_LENGTH characters (${caption.length})"
+            )
+        }
+    }
+
+    private fun validateUploadInputs(localPath: String, caption: String, thumbnailPath: String?) {
+        validateCaptionLength(caption)
+        val localFile = File(localPath)
+        if (!localFile.exists() || !localFile.isFile || localFile.length() <= 0L) {
+            throw TelegramException(400, "Upload file missing or empty: $localPath")
+        }
+        if (thumbnailPath != null) {
+            val thumbFile = File(thumbnailPath)
+            if (!thumbFile.exists() || !thumbFile.isFile || thumbFile.length() <= 0L) {
+                throw TelegramException(400, "Thumbnail file missing or empty: $thumbnailPath")
+            }
+        }
+    }
+
     /**
-     * A flood wait applies to the whole account, so every message-creating call waits behind one
-     * pacer.
+     * A flood wait applies to the whole account, so retry wraps the pacer: every 429 is recorded
+     * in [TelegramPacer] immediately so concurrent callers pause, and each retry awaits clearance.
      */
     private suspend fun <T> paced(block: suspend () -> T): T =
-        pacer.paced { withRateLimitRetry(block) }
+        withRateLimitRetry { pacer.paced(block) }
 
     private suspend fun <T> withRateLimitRetry(block: suspend () -> T): T {
         var attempt = 0
@@ -1288,10 +1340,8 @@ class DesktopTelegramClient(
                 return block()
             } catch (e: TelegramException) {
                 if (!e.isRateLimit || attempt++ >= RATE_LIMIT_RETRIES) throw e
-                delay(
-                    (((e.retryAfterSeconds
-                        ?: RATE_LIMIT_FALLBACK_SECONDS) + 1) * 1000L).milliseconds
-                )
+                // TelegramPacer.paced() already recorded the flood-wait deadline; next loop
+                // iteration's awaitClearance() will sleep for the full flood-wait duration.
             }
         }
     }
@@ -1367,322 +1417,6 @@ class DesktopTelegramClient(
         )
     }
 
-    override fun incomingMessages(): Flow<IncomingTelegramMessage> =
-        updates.filterIsInstance<TdApi.UpdateNewMessage>()
-            .mapNotNull { update ->
-                val msg = update.message
-                if (msg.isOutgoing || msg.isChannelPost) return@mapNotNull null
-                val senderUserId = (msg.senderId as? TdApi.MessageSenderUser)?.userId
-                    ?: return@mapNotNull null
-                val doc = msg.toRemoteDocument()
-                val textContent = when (val content = msg.content) {
-                    is TdApi.MessageText -> content.text?.text
-                    else -> doc?.caption?.takeIf { it.isNotBlank() }
-                }
-                if (doc != null && doc.fileName in INTERNAL_DOCUMENT_NAMES) return@mapNotNull null
-                if (textContent?.contains(STORAGE_CHAT_MARKER) == true) return@mapNotNull null
-                val chat = runCatching { paced { send<TdApi.Chat>(TdApi.GetChat(msg.chatId)) } }
-                    .getOrNull() ?: return@mapNotNull null
-                val isGroup = when (val type = chat.type) {
-                    is TdApi.ChatTypePrivate -> false
-                    is TdApi.ChatTypeBasicGroup -> true
-                    is TdApi.ChatTypeSupergroup -> if (type.isChannel) return@mapNotNull null else true
-                    else -> return@mapNotNull null
-                }
-                val sender = runCatching { paced { send<TdApi.User>(TdApi.GetUser(senderUserId)) } }
-                    .getOrNull()
-                IncomingTelegramMessage(
-                    messageId = msg.id,
-                    chatId = msg.chatId,
-                    senderId = senderUserId,
-                    senderName = sender?.displayNameOrNull(),
-                    senderUsername = sender?.primaryUsernameOrNull(),
-                    chatTitle = chat.title?.takeIf { it.isNotBlank() },
-                    isGroup = isGroup,
-                    text = textContent,
-                    fileName = doc?.fileName,
-                    mimeType = doc?.mimeType,
-                    fileSizeBytes = doc?.sizeBytes ?: 0L,
-                    remoteFileId = doc?.remoteFileId,
-                    timestampMs = msg.date.toLong() * 1000L
-                )
-            }
-
-    override suspend fun createDewangramGroup(title: String, username: String?): TelegramGroupInfo? {
-        awaitAuthorized()
-        val cleanTitle = title.trim().ifBlank { "DewanGram Group" }.take(MAX_LABEL_LENGTH)
-        val chat: TdApi.Chat = paced {
-            send(
-                TdApi.CreateNewSupergroupChat(
-                    cleanTitle,
-                    false,
-                    false,
-                    "DewanGram Secure Group • Kunjo Drive",
-                    null,
-                    0,
-                    false
-                )
-            )
-        }
-        val sgId = (chat.type as? TdApi.ChatTypeSupergroup)?.supergroupId ?: 0L
-        var activeUsername: String? = null
-        val cleanUser = username?.trim()?.removePrefix("@")?.takeIf { it.length >= 5 }
-        if (cleanUser != null && sgId != 0L) {
-            runCatching {
-                paced { send<TdApi.Ok>(TdApi.SetSupergroupUsername(sgId, cleanUser)) }
-                activeUsername = cleanUser
-            }.onFailure { SafeLog.w(TAG, "Group username setup failed", it) }
-        }
-        val inviteLink = runCatching {
-            paced {
-                send<TdApi.ChatInviteLink>(
-                    TdApi.CreateChatInviteLink(chat.id, "DewanGram Invite", 0, 0, false)
-                )
-            }.inviteLink
-        }.getOrNull()
-        val ownerId = runCatching { getCurrentUser().id }.getOrDefault(0L)
-        return TelegramGroupInfo(
-            chatId = chat.id,
-            supergroupId = sgId,
-            title = chat.title ?: cleanTitle,
-            username = activeUsername,
-            inviteLink = inviteLink,
-            memberCount = 1,
-            ownerUserId = ownerId
-        )
-    }
-
-    override suspend fun addChatMember(chatId: Long, userId: Long): Boolean {
-        if (chatId >= 0L || userId <= 0L) return false
-        awaitAuthorized()
-        return runCatching {
-            paced { send<TdApi.FailedToAddMembers>(TdApi.AddChatMember(chatId, userId, 50)) }
-            true
-        }.getOrElse {
-            SafeLog.w(TAG, "AddChatMember failed", it)
-            false
-        }
-    }
-
-    override suspend fun removeChatMember(chatId: Long, userId: Long): Boolean {
-        if (chatId >= 0L || userId <= 0L) return false
-        awaitAuthorized()
-        return runCatching {
-            paced {
-                send<TdApi.Ok>(
-                    TdApi.SetChatMemberStatus(
-                        chatId,
-                        TdApi.MessageSenderUser(userId),
-                        TdApi.ChatMemberStatusLeft()
-                    )
-                )
-            }
-            true
-        }.getOrElse {
-            SafeLog.w(TAG, "RemoveChatMember failed", it)
-            false
-        }
-    }
-
-    override suspend fun setGroupAdminRole(chatId: Long, userId: Long, isAdmin: Boolean): Boolean {
-        if (chatId >= 0L || userId <= 0L) return false
-        awaitAuthorized()
-        val status: TdApi.ChatMemberStatus = if (isAdmin) {
-            TdApi.ChatMemberStatusAdministrator().apply {
-                canBeEdited = true
-                rights = TdApi.ChatAdministratorRights().apply {
-                    canManageChat = true
-                    canDeleteMessages = true
-                    canInviteUsers = true
-                    canRestrictMembers = true
-                    canPinMessages = true
-                }
-            }
-        } else {
-            TdApi.ChatMemberStatusMember()
-        }
-        return runCatching {
-            paced {
-                send<TdApi.Ok>(
-                    TdApi.SetChatMemberStatus(chatId, TdApi.MessageSenderUser(userId), status)
-                )
-            }
-            true
-        }.getOrElse {
-            SafeLog.w(TAG, "SetGroupAdminRole failed", it)
-            false
-        }
-    }
-
-    override suspend fun updateGroupTitle(chatId: Long, title: String): Boolean {
-        if (chatId >= 0L || title.isBlank()) return false
-        awaitAuthorized()
-        return runCatching {
-            paced { send<TdApi.Ok>(TdApi.SetChatTitle(chatId, title.trim())) }
-            true
-        }.getOrElse {
-            SafeLog.w(TAG, "SetChatTitle failed", it)
-            false
-        }
-    }
-
-    override suspend fun updateGroupUsername(chatId: Long, username: String?): Boolean {
-        if (chatId >= 0L) return false
-        awaitAuthorized()
-        return runCatching {
-            val chat = paced { send<TdApi.Chat>(TdApi.GetChat(chatId)) }
-            val sgId = (chat.type as? TdApi.ChatTypeSupergroup)?.supergroupId ?: return false
-            val clean = username?.trim()?.removePrefix("@").orEmpty()
-            paced { send<TdApi.Ok>(TdApi.SetSupergroupUsername(sgId, clean)) }
-            true
-        }.getOrElse {
-            SafeLog.w(TAG, "SetSupergroupUsername failed", it)
-            false
-        }
-    }
-
-    override suspend fun setGroupReadOnly(chatId: Long, readOnly: Boolean): Boolean {
-        if (chatId >= 0L) return false
-        awaitAuthorized()
-        val permissions = TdApi.ChatPermissions().apply {
-            canSendBasicMessages = !readOnly
-            canSendAudios = !readOnly
-            canSendDocuments = !readOnly
-            canSendPhotos = !readOnly
-            canSendVideos = !readOnly
-            canSendVideoNotes = !readOnly
-            canSendVoiceNotes = !readOnly
-            canSendPolls = !readOnly
-            canSendOtherMessages = !readOnly
-            canAddLinkPreviews = !readOnly
-            canInviteUsers = !readOnly
-        }
-        return runCatching {
-            paced { send<TdApi.Ok>(TdApi.SetChatPermissions(chatId, permissions)) }
-            true
-        }.getOrElse {
-            SafeLog.w(TAG, "SetChatPermissions failed", it)
-            false
-        }
-    }
-
-    override suspend fun fetchGroupMembers(chatId: Long): List<TelegramGroupMember> {
-        if (chatId >= 0L) return emptyList()
-        awaitAuthorized()
-        return runCatching {
-            val chat = paced { send<TdApi.Chat>(TdApi.GetChat(chatId)) }
-            val rawMembers: Array<TdApi.ChatMember> = when (val type = chat.type) {
-                is TdApi.ChatTypeSupergroup -> {
-                    paced {
-                        send<TdApi.ChatMembers>(
-                            TdApi.GetSupergroupMembers(
-                                type.supergroupId,
-                                TdApi.SupergroupMembersFilterRecent(),
-                                0,
-                                200
-                            )
-                        )
-                    }.members
-                }
-                is TdApi.ChatTypeBasicGroup -> {
-                    paced {
-                        send<TdApi.BasicGroupFullInfo>(
-                            TdApi.GetBasicGroupFullInfo(type.basicGroupId)
-                        )
-                    }.members
-                }
-                else -> emptyArray()
-            }
-            rawMembers.mapNotNull { member ->
-                val userId = (member.memberId as? TdApi.MessageSenderUser)?.userId ?: return@mapNotNull null
-                val user = runCatching { paced { send<TdApi.User>(TdApi.GetUser(userId)) } }.getOrNull()
-                val role = when (member.status) {
-                    is TdApi.ChatMemberStatusCreator -> "OWNER"
-                    is TdApi.ChatMemberStatusAdministrator -> "ADMIN"
-                    else -> "MEMBER"
-                }
-                TelegramGroupMember(
-                    userId = userId,
-                    displayName = user?.displayNameOrNull() ?: "User #$userId",
-                    username = user?.primaryUsernameOrNull(),
-                    role = role
-                )
-            }
-        }.getOrElse {
-            SafeLog.w(TAG, "fetchGroupMembers failed", it)
-            emptyList()
-        }
-    }
-
-    override suspend fun joinGroupByInviteOrUsername(linkOrUsername: String): TelegramGroupInfo? {
-        awaitAuthorized()
-        val raw = linkOrUsername.trim()
-        if (raw.isEmpty()) return null
-        return runCatching {
-            val chat: TdApi.Chat = if (raw.contains("t.me/") || raw.contains("+") || raw.contains("/")) {
-                val info = paced { send<TdApi.ChatInviteLinkInfo>(TdApi.CheckChatInviteLink(raw)) }
-                val res = runCatching {
-                    paced { send<TdApi.ChatJoinResult>(TdApi.JoinChatByInviteLink(raw)) }
-                }.getOrNull()
-                val resolvedId = (res as? TdApi.ChatJoinResultSuccess)?.chatId ?: info.chatId
-                paced { send<TdApi.Chat>(TdApi.GetChat(resolvedId)) }
-            } else {
-                val found = paced { send<TdApi.Chat>(TdApi.SearchPublicChat(raw.removePrefix("@"))) }
-                runCatching { paced { send<TdApi.ChatJoinResult>(TdApi.JoinChat(found.id)) } }
-                paced { send<TdApi.Chat>(TdApi.GetChat(found.id)) }
-            }
-            val sgId = (chat.type as? TdApi.ChatTypeSupergroup)?.supergroupId ?: 0L
-            val memberCount = if (sgId != 0L) {
-                runCatching { paced { send<TdApi.Supergroup>(TdApi.GetSupergroup(sgId)) }.memberCount }
-                    .getOrDefault(1)
-            } else 1
-            TelegramGroupInfo(
-                chatId = chat.id,
-                supergroupId = sgId,
-                title = chat.title ?: "DewanGram Group",
-                username = if (!raw.contains("/")) raw.removePrefix("@") else null,
-                inviteLink = if (raw.contains("t.me/")) raw else null,
-                memberCount = memberCount.coerceAtLeast(1)
-            )
-        }.getOrElse {
-            SafeLog.w(TAG, "joinGroupByInviteOrUsername failed", it)
-            null
-        }
-    }
-
-    override suspend fun leaveOrDeleteGroup(chatId: Long): Boolean {
-        if (chatId >= 0L) return false
-        awaitAuthorized()
-        return runCatching {
-            paced { send<TdApi.Ok>(TdApi.DeleteChat(chatId)) }
-            true
-        }.getOrElse {
-            runCatching {
-                val me = getCurrentUser().id
-                paced {
-                    send<TdApi.Ok>(
-                        TdApi.SetChatMemberStatus(
-                            chatId,
-                            TdApi.MessageSenderUser(me),
-                            TdApi.ChatMemberStatusLeft()
-                        )
-                    )
-                }
-                true
-            }.getOrDefault(false)
-        }
-    }
-
-    private fun TdApi.User.displayNameOrNull(): String? =
-        listOfNotNull(
-            firstName.takeIf { it.isNotBlank() },
-            lastName.takeIf { it.isNotBlank() }
-        ).joinToString(" ").ifBlank { null }
-
-    private fun TdApi.User.primaryUsernameOrNull(): String? =
-        usernames?.editableUsername?.takeIf { it.isNotBlank() }
-            ?: usernames?.activeUsernames?.firstOrNull()?.takeIf { it.isNotBlank() }
-
     private fun TdApi.AuthenticationCodeType.toChannel(): CodeDeliveryChannel = when (this) {
         is TdApi.AuthenticationCodeTypeTelegramMessage -> CodeDeliveryChannel.TELEGRAM_APP
         is TdApi.AuthenticationCodeTypeSms -> CodeDeliveryChannel.SMS
@@ -1720,9 +1454,25 @@ class DesktopTelegramClient(
         private const val DOWNLOAD_PRIORITY = 16
         const val DOWNLOAD_RESUME_INTERVAL_MS = 15_000L
         private const val THUMBNAIL_PRIORITY = 24
+        private const val PHOTO_THUMB_TARGET_PX = 640
         private const val THUMBNAIL_EDGE = 320
+
+        internal fun selectThumbnailFile(content: TdApi.MessageContent?): TdApi.File? = when (content) {
+            is TdApi.MessageDocument -> content.document?.thumbnail?.file
+            is TdApi.MessagePhoto -> {
+                val sizes = content.photo?.sizes.orEmpty()
+                sizes.filter { maxOf(it.width, it.height) >= PHOTO_THUMB_TARGET_PX }
+                    .minByOrNull { maxOf(it.width, it.height) }
+                    ?.photo
+                    ?: sizes.maxByOrNull { maxOf(it.width, it.height) }?.photo
+            }
+            is TdApi.MessageVideo -> content.video?.thumbnail?.file
+            is TdApi.MessageAudio -> content.audio?.albumCoverThumbnail?.file
+            else -> null
+        }
         private const val DELETE_BATCH = 100
         private const val RATE_LIMIT_RETRIES = 5
+        private const val MAX_CAPTION_LENGTH = 1024
         private const val RATE_LIMIT_FALLBACK_SECONDS = 5
         private const val STREAM_PRIORITY = 32
         private val MARKER_SEPARATOR = System.lineSeparator()
@@ -1742,7 +1492,8 @@ class DesktopTelegramClient(
         private const val HISTORY_RETRY_MS = 400L
         private const val PHOTO_PRIORITY = 16
         private const val MAX_LABEL_LENGTH = 48
-        private const val STORAGE_CHAT_TITLE = "Novo Drive"
+        private const val STORAGE_CHAT_TITLE = "Kunjo Drive"
+        private val DRIVE_TITLE_PREFIXES = listOf("Kunjo Drive", "Novo Drive", "NovoDrive", "নভো ড্রাইভ")
         private const val WRONG_DATABASE_KEY_CODE = 401
         private const val CLOSE_WAIT_LIMIT_MS = 5_000L
         private const val PREVIEW_PRIORITY = 1

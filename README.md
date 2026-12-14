@@ -2,12 +2,12 @@
   <img src="assets/logo.png" width="140" alt="Kunjo Drive Logo" />
 </p>
 
-<h1 align="center">Kunjo Drive — v1.2.2</h1>
+<h1 align="center">Kunjo Drive — v1.2.3</h1>
 <p align="center"><b>Next-Generation Zero-Knowledge Liquid Glass Cloud Drive for Android & Desktop</b></p>
 
 <p align="center">
-  <a href="https://github.com/iplus009/KunjoDrive/releases/latest/download/DewanGram-KunjoDrive-v1.2.2-universal-release.apk">
-    <img src="https://img.shields.io/badge/Download_APK-Android_v1.2.2-2ea44f?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK" />
+  <a href="https://github.com/iplus009/KunjoDrive/releases/latest/download/KunjoDrive-v1.2.3-universal-release.apk">
+    <img src="https://img.shields.io/badge/Download_APK-Android_v1.2.3-2ea44f?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK" />
   </a>
   <a href="https://github.com/iplus009/KunjoDrive/releases/latest">
     <img src="https://img.shields.io/badge/All_Releases-Android_%7C_Win_%7C_Linux_%7C_macOS-0969da?style=for-the-badge&logo=github&logoColor=white" alt="All Releases" />
@@ -16,7 +16,7 @@
 
 ## Download
 
-- **Android (Universal APK):** [DewanGram-KunjoDrive-v1.2.2-universal-release.apk](https://github.com/iplus009/KunjoDrive/releases/latest/download/DewanGram-KunjoDrive-v1.2.2-universal-release.apk)
+- **Android (Universal APK):** [KunjoDrive-v1.2.3-universal-release.apk](https://github.com/iplus009/KunjoDrive/releases/latest/download/KunjoDrive-v1.2.3-universal-release.apk)
 - **Desktop (Windows `.msi`, Linux `.deb` / `.AppImage`, macOS `.dmg`) & All Versions:** [GitHub Releases](https://github.com/iplus009/KunjoDrive/releases/latest)
 
 ---
@@ -35,7 +35,7 @@
 - **Smart Storage Suite:** Content-hash Duplicate & Big File Cleaner, File Version History (`v1`, `v2`...), Bedtime Night-Window Backup & Anti-Ban Safe Bandwidth Limiter, Decoy Dual-PIN Vault, Password-Protected `.zip` Sharing, and Local Wi-Fi / Smart TV Stream Bridge.
 
 ## Architecture
-- `:shared` — Kotlin Multiplatform domain, repositories, Room `v18` database, zero-knowledge cryptography, family policy engine, OCR index, and local stream bridge.
+- `:shared` — Kotlin Multiplatform domain, repositories, Room `v22` database, zero-knowledge cryptography, family policy engine, OCR index, and local stream bridge.
 - `:ui` — Compose Multiplatform presentation layer, 4-theme engine, procedural optical splash screen, and KMP `OpticalGlassBridge`.
 - `:android` — Android app target, Native C++ NDK security core, WorkManager background sync & keep-alive workers, Media3 player, and ML Kit offline OCR.
 - `:desktop` — Windows, Linux, and macOS desktop target powered by Compose Desktop, TDLight, and VLCJ.

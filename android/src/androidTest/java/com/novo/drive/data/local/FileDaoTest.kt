@@ -61,6 +61,7 @@ class FileDaoTest {
 
     private fun folder(id: String, parentId: String? = null) = FolderEntity(
         id = id,
+        chatId = null,
         parentId = parentId,
         name = id,
         createdAt = 1,
@@ -91,7 +92,7 @@ class FileDaoTest {
         val trashed = database.fileDao().byId("a")
         assertNull(trashed?.folderId)
         assertEquals("dir", trashed?.preTrashFolderId)
-        assertEquals(1, database.fileDao().observeTrashRoots().first().size)
+        assertEquals(1, database.fileDao().observeTrashRoots(null).first().size)
 
         database.fileDao().restoreFromTrash(listOf("a"))
         val restored = database.fileDao().byId("a")
@@ -111,10 +112,10 @@ class FileDaoTest {
         database.folderDao().moveToTrash("nested", 10)
         database.folderDao().moveToTrash("dir", 10)
 
-        val fileRoots = database.fileDao().observeTrashRoots().first()
+        val fileRoots = database.fileDao().observeTrashRoots(null).first()
         assertEquals(listOf("loose"), fileRoots.map { it.id })
 
-        val folderRoots = database.folderDao().observeTrashRoots().first()
+        val folderRoots = database.folderDao().observeTrashRoots(null).first()
         assertEquals(listOf("dir"), folderRoots.map { it.id })
 
         val nestedIds = database.folderDao().trashedChildrenOf(listOf("dir"), null).map { it.id }
@@ -154,7 +155,7 @@ class FileDaoTest {
         val updated = database.fileDao().byId("a")
         assertEquals(42L, updated?.chatId)
         assertEquals(BackupState.BACKED_UP, updated?.backupState)
-        assertEquals("a", database.fileDao().byRemoteUniqueId("unique")?.id)
+        assertEquals("a", database.fileDao().byRemoteUniqueIds(listOf("unique")).singleOrNull()?.id)
     }
 
     @Test

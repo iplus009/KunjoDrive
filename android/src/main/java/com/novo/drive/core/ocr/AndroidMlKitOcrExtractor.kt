@@ -36,6 +36,11 @@ class AndroidMlKitOcrExtractor(
                         cont.resume(null)
                     }
                 }
+                .addOnCanceledListener {
+                    if (cont.isActive) {
+                        cont.resume(null)
+                    }
+                }
         }
     }
 }

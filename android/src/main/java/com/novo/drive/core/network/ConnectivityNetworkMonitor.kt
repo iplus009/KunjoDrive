@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -28,19 +27,22 @@ class ConnectivityNetworkMonitor(
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                trySend(statusOf(networkCapabilities))
+                if (network == connectivityManager.activeNetwork) {
+                    trySend(statusOf(networkCapabilities))
+                } else {
+                    trySend(currentStatus())
+                }
             }
 
             override fun onLost(network: Network) {
                 trySend(currentStatus())
             }
         }
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        connectivityManager.registerNetworkCallback(request, callback)
+        connectivityManager.registerDefaultNetworkCallback(callback)
         trySend(currentStatus())
-        awaitClose { connectivityManager.unregisterNetworkCallback(callback) }
+        awaitClose {
+            runCatching { connectivityManager.unregisterNetworkCallback(callback) }
+        }
     }
         .conflate()
         .distinctUntilChanged()

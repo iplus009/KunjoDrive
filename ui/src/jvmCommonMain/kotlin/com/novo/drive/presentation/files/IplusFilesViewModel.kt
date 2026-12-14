@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.filter
 import com.novo.drive.core.common.AppResult
 import com.novo.drive.core.files.AppStoragePaths
 import com.novo.drive.core.files.DeleteConsentRequest
@@ -13,6 +14,7 @@ import com.novo.drive.core.files.FileImporter
 import com.novo.drive.core.files.ImportSource
 import com.novo.drive.core.files.MimeTypes
 import com.novo.drive.core.files.PendingShare
+import com.novo.drive.core.files.ShareFilePreparer
 import com.novo.drive.domain.model.DriveFile
 import com.novo.drive.domain.model.DriveFolder
 import com.novo.drive.domain.model.FileCategory
@@ -32,6 +34,7 @@ import com.novo.drive.presentation.common.UiText
 import com.novo.drive.presentation.common.toUiText
 import com.novo.drive.presentation.components.GridZoomLevel
 import com.novo.drive.presentation.components.SelectionCapabilities
+import com.novo.drive.presentation.components.SharePreparationSession
 import com.novo.drive.presentation.components.zoomedIn
 import com.novo.drive.presentation.components.zoomedOut
 import com.novo.drive.presentation.navigation.Route
@@ -71,6 +74,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -103,10 +107,13 @@ class IplusFilesViewModel(
     private val pendingShare: PendingShare,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: IplusFileClipboard,
-    private val storagePaths: AppStoragePaths
+    private val storagePaths: AppStoragePaths,
+    shareFilePreparer: ShareFilePreparer
 ) : ViewModel() {
 
-    private val folderId: String? = savedStateHandle.toRoute<Route.Files>().folderId
+    private val route: Route.Files = savedStateHandle.toRoute<Route.Files>()
+    private val folderId: String? = route.folderId
+    private val secondVault: Boolean = route.secondVault
 
     val listPosition = ListPosition(savedStateHandle)
 
@@ -129,8 +136,12 @@ class IplusFilesViewModel(
     private val _editRequests = MutableSharedFlow<IplusEditNoteRequest>(extraBufferCapacity = 2)
     val editRequests = _editRequests.asSharedFlow()
 
-    private val _shareRequests = MutableSharedFlow<IplusShareRequest>(extraBufferCapacity = 2)
-    val shareRequests = _shareRequests.asSharedFlow()
+    val shareSession = SharePreparationSession(
+        preparer = shareFilePreparer,
+        scope = viewModelScope,
+        onMessage = { _messages.tryEmit(it) }
+    )
+    val shareRequests: Flow<IplusShareRequest> get() = shareSession.requests
 
     private val _infoTarget = MutableStateFlow<DriveFile?>(null)
     val infoTarget: StateFlow<DriveFile?> = _infoTarget.asStateFlow()
@@ -202,9 +213,17 @@ class IplusFilesViewModel(
             )
         }.distinctUntilChanged()
 
-    val pagedFiles: Flow<PagingData<DriveFile>> = querySpec
-        .flatMapLatest { fileRepository.pagedFiles(it) }
-        .cachedIn(viewModelScope)
+    val pagedFiles: Flow<PagingData<DriveFile>> = combine(
+        querySpec.flatMapLatest { fileRepository.pagedFiles(it) }.cachedIn(viewModelScope),
+        settingsRepository.preferences,
+        currentFolder
+    ) { paging, prefs, folder ->
+        if (!secondVault && folder?.isHidden == true && prefs.secondVaultFileIds.isNotEmpty()) {
+            paging.filter { it.id !in prefs.secondVaultFileIds }
+        } else {
+            paging
+        }
+    }.cachedIn(viewModelScope)
 
     /**
      * Follows the selected rows, so an action taken from the menu updates the menu that is still
@@ -239,7 +258,13 @@ class IplusFilesViewModel(
                 showArchived = folder?.isArchived == true,
                 sortField = prefs.sortField,
                 sortDirection = prefs.sortDirection
-            )
+            ).map { list ->
+                if (!secondVault && folder?.isHidden == true && prefs.secondVaultFolderIds.isNotEmpty()) {
+                    list.filter { it.id !in prefs.secondVaultFolderIds }
+                } else {
+                    list
+                }
+            }
         }
     ) { (prefs, quickFilter), selectionState, selectedFolders, folder, folders ->
         val (selected, capabilities) = selectionState
@@ -300,9 +325,25 @@ class IplusFilesViewModel(
 
     fun selectAll() {
         viewModelScope.launch {
-            val ids = fileRepository.fileIds(querySpec.first())
-            folderSelection.update { uiState.value.folders.map { folder -> folder.id }.toSet() }
-            selection.update { ids.toSet() }
+            val prefs = settingsRepository.preferences.first()
+            val folder = currentFolder.first()
+            val ids = fileRepository.fileIds(querySpec.first()).toSet()
+            val isHidden = folder?.isHidden == true
+            val filteredIds = filterSecondVaultSelection(
+                ids = ids,
+                secondVaultIds = prefs.secondVaultFileIds,
+                secondVault = secondVault,
+                isHiddenFolder = isHidden
+            )
+            val folderIds = uiState.value.folders.map { it.id }.toSet()
+            val filteredFolderIds = filterSecondVaultSelection(
+                ids = folderIds,
+                secondVaultIds = prefs.secondVaultFolderIds,
+                secondVault = secondVault,
+                isHiddenFolder = isHidden
+            )
+            folderSelection.update { filteredFolderIds }
+            selection.update { filteredIds }
             _allSelected.update { true }
         }
     }
@@ -836,17 +877,7 @@ class IplusFilesViewModel(
         if (ids.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            val files = fileRepository.getFiles(ids)
-            val paths = files.mapNotNull { it.localPath }
-            if (paths.isEmpty()) {
-                _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
-                return@launch
-            }
-            val mimeType = files.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
-            _shareRequests.tryEmit(IplusShareRequest(paths, mimeType))
-            if (paths.size < files.size) {
-                _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
-            }
+            shareSession.share(fileRepository.getFiles(ids))
         }
     }
 
@@ -856,7 +887,8 @@ class IplusFilesViewModel(
         encryptAes256: Boolean = true,
         compressionLevel: Int = 1
     ) {
-        val ids = selection.value.toList()
+        val selectedFileIds = selection.value.toList()
+        val selectedFolderIds = folderSelection.value.toList()
         if (encryptAes256 && password.isBlank()) {
             _messages.tryEmit(
                 UiText.Plain(
@@ -874,31 +906,41 @@ class IplusFilesViewModel(
             _working.value = UiText.Plain(
                 com.novo.drive.core.common.bi("Preparing archive...", "আর্কাইভ প্রস্তুত করা হচ্ছে...", lang)
             )
-            val files = fileRepository.getFiles(ids)
-            val localPaths = files.mapNotNull { it.localPath }.filter { File(it).exists() }
-            if (localPaths.isEmpty()) {
-                _working.value = null
-                _messages.tryEmit(
-                    UiText.Plain(
-                        com.novo.drive.core.common.bi(
-                            "At least one local file is required to create a locked ZIP",
-                            "লক জিপ তৈরির জন্য অন্তত একটি লোকাল ফাইল থাকা প্রয়োজন",
-                            lang,
+            val result = try {
+                val expandedIds = buildSet {
+                    addAll(selectedFileIds)
+                    selectedFolderIds.forEach { addAll(fileRepository.fileIdsInTree(it)) }
+                }.toList()
+                val files = fileRepository.getFiles(expandedIds)
+                val localPaths = files.mapNotNull { it.localPath }.filter { File(it).exists() }
+                if (localPaths.isEmpty()) {
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            com.novo.drive.core.common.bi(
+                                "At least one local file is required to create a locked ZIP",
+                                "লক জিপ তৈরির জন্য অন্তত একটি লোকাল ফাইল থাকা প্রয়োজন",
+                                lang,
+                            )
                         )
                     )
+                    return@launch
+                }
+                val outputDir = storagePaths.cacheDir
+                IplusProtectedZipBundler.createZip(
+                    outputDir = outputDir,
+                    archiveBaseName = name.removeSuffix(".zip"),
+                    localFilePaths = localPaths,
+                    password = password,
+                    encryptAes256 = encryptAes256,
+                    compressionLevel = compressionLevel
                 )
-                return@launch
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            } finally {
+                _working.value = null
             }
-            val outputDir = storagePaths.cacheDir
-            val result = IplusProtectedZipBundler.createZip(
-                outputDir = outputDir,
-                archiveBaseName = name.removeSuffix(".zip"),
-                localFilePaths = localPaths,
-                password = password,
-                encryptAes256 = encryptAes256,
-                compressionLevel = compressionLevel
-            )
-            _working.value = null
             if (result != null) {
                 _messages.tryEmit(
                     UiText.Plain(
@@ -957,6 +999,17 @@ class IplusFilesViewModel(
         private const val MIN_REFRESH_VISIBLE_MS = 700L
         private const val MAX_BREADCRUMB_DEPTH = 64
     }
+}
+
+internal fun filterSecondVaultSelection(
+    ids: Set<String>,
+    secondVaultIds: Set<String>,
+    secondVault: Boolean,
+    isHiddenFolder: Boolean
+): Set<String> = if (!secondVault && isHiddenFolder && secondVaultIds.isNotEmpty()) {
+    ids - secondVaultIds
+} else {
+    ids
 }
 
 typealias FilesViewModel = IplusFilesViewModel

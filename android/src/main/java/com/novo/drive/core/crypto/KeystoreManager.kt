@@ -13,6 +13,7 @@ class KeystoreManager : CredentialCipher {
 
     private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
+    @Synchronized
     private fun masterKey(): SecretKey {
         (keyStore.getKey(MASTER_KEY_ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(

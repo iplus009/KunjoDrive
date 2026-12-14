@@ -8,8 +8,7 @@ interface PlatformScreens {
     @Composable
     fun Preview(
         onBack: () -> Unit,
-        onEditNote: (String, String) -> Unit,
-        onShareToDewanGram: ((String) -> Unit)? = null
+        onEditNote: (String, String) -> Unit
     )
 }
 

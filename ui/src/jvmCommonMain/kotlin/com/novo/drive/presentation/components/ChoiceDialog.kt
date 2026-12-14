@@ -1,6 +1,7 @@
 package com.novo.drive.presentation.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,7 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
 import com.novo.drive.presentation.theme.IplusTheme
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_cancel
@@ -44,19 +46,16 @@ fun <T> ChoiceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color.Transparent,
+        shape = CraftShapes.Sheet,
+        containerColor = palette.surfaceColor,
         modifier = Modifier
             .padding(16.dp)
-            .liquidGlassBackground(
-                shape = RoundedCornerShape(22.dp),
-                tintAlpha = if (isDark) 0.85f else 0.95f,
-                borderAlpha = 0.40f
-            ),
+            .border(CraftSizes.Hairline, palette.surfaceBorder, CraftShapes.Sheet),
         title = {
             Text(
                 title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = if (isDark) Color.White else Color(0xFF0F172A)
+                color = MaterialTheme.colorScheme.onSurface
             )
         },
         text = {
@@ -66,7 +65,7 @@ fun <T> ChoiceDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(CraftShapes.CardCompact)
                             .background(
                                 if (isOptSelected) {
                                     palette.accentPrimary.copy(alpha = if (isDark) 0.18f else 0.12f)
@@ -90,9 +89,9 @@ fun <T> ChoiceDialog(
                                 fontWeight = if (isOptSelected) FontWeight.SemiBold else FontWeight.Normal
                             ),
                             color = if (isOptSelected) {
-                                if (isDark) Color.White else Color(0xFF0F172A)
+                                MaterialTheme.colorScheme.onSurface
                             } else {
-                                if (isDark) Color(0xFFCBD5E1) else Color(0xFF334155)
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
                     }

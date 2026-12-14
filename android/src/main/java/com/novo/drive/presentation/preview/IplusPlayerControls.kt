@@ -3,40 +3,37 @@ package com.novo.drive.presentation.preview
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -45,16 +42,15 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SubtitlesOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -73,14 +69,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
@@ -88,12 +84,15 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import com.novo.drive.presentation.common.Formatters
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.theme.IplusTheme
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.player_audio_track
-import com.novo.drive.resources.player_fewer_controls
+import com.novo.drive.resources.player_capture_screenshot
 import com.novo.drive.resources.player_hide_subtitles
 import com.novo.drive.resources.player_lock_controls
-import com.novo.drive.resources.player_more_controls
+import com.novo.drive.resources.player_more
 import com.novo.drive.resources.player_mute
 import com.novo.drive.resources.player_pause
 import com.novo.drive.resources.player_picture_in_picture
@@ -101,24 +100,30 @@ import com.novo.drive.resources.player_play
 import com.novo.drive.resources.player_repeat_off
 import com.novo.drive.resources.player_repeat_one
 import com.novo.drive.resources.player_replay
+import com.novo.drive.resources.player_rotation_auto
+import com.novo.drive.resources.player_rotation_landscape
+import com.novo.drive.resources.player_rotation_portrait
+import com.novo.drive.resources.player_scaling_fill
+import com.novo.drive.resources.player_scaling_fit
+import com.novo.drive.resources.player_scaling_zoom
 import com.novo.drive.resources.player_show_subtitles
+import com.novo.drive.resources.player_speed
 import com.novo.drive.resources.player_subtitles
 import com.novo.drive.resources.player_subtitles_off
 import com.novo.drive.resources.player_track
 import com.novo.drive.resources.player_unmute
 import com.novo.drive.resources.preview_back_10_seconds
 import com.novo.drive.resources.preview_forward_10_seconds
-import com.novo.drive.resources.preview_playback_speed
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Not the Media3 controller: it ignores window insets, leaves no side padding and anchors its popup
- * to the top.
+ * Custom Cinema HUD controls that respect window insets, pause auto-hide while sheets/menus are
+ * open, guard `C.TIME_UNSET` on forward seeks, and share rapid-tap seek accumulation with gestures.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IplusPlayerControls(
     player: Player,
@@ -127,6 +132,9 @@ fun IplusPlayerControls(
     resizeMode: IplusPlayerResizeMode,
     onCycleResizeMode: () -> Unit,
     onInteraction: () -> Unit,
+    isActivePage: Boolean = true,
+    onSheetOpenChange: (Boolean) -> Unit = {},
+    seekAccumulator: RapidTapSeekAccumulator = remember(player) { RapidTapSeekAccumulator() },
     onLock: () -> Unit = {},
     onEnterPip: (() -> Unit)? = null,
     onScreenshot: (() -> Unit)? = null,
@@ -140,6 +148,9 @@ fun IplusPlayerControls(
     var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
     var duration by remember(player) { mutableLongStateOf(player.duration.coerceAtLeast(0)) }
     var position by remember(player) { mutableLongStateOf(player.currentPosition.coerceAtLeast(0)) }
+    var bufferedPosition by remember(player) {
+        mutableLongStateOf(player.bufferedPosition.coerceAtLeast(0))
+    }
     var scrubTarget by remember(player) { mutableStateOf<Float?>(null) }
     var pendingSeek by remember(player) { mutableStateOf<Long?>(null) }
     var speed by remember(player) { mutableFloatStateOf(player.playbackParameters.speed) }
@@ -150,23 +161,31 @@ fun IplusPlayerControls(
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
     var subtitlesOn by remember(player) { mutableStateOf(false) }
     var rotation by remember { mutableStateOf(IplusPlayerRotation.AUTO) }
-    var expanded by remember { mutableStateOf(false) }
+    var showOverflow by remember { mutableStateOf(false) }
     var showSpeeds by remember { mutableStateOf(false) }
+    var speedChipTick by remember { mutableIntStateOf(0) }
     var showAudioTracks by remember { mutableStateOf(false) }
     var showTextTracks by remember { mutableStateOf(false) }
 
     val activity = LocalActivity.current
 
-    /**
-     * A seek on a stream can take a moment, so the button reports waiting for data instead of
-     * showing play.
-     */
     val waitingForData = playbackState == Player.STATE_BUFFERING ||
         (playWhenReady && !playing && !ended && playbackState != Player.STATE_IDLE)
 
     val trackWord = stringResource(Res.string.player_track)
     val textTracks: List<IplusPlayerTrack> = tracks.playerTracks(C.TRACK_TYPE_TEXT, trackWord)
     val audioTracks: List<IplusPlayerTrack> = tracks.playerTracks(C.TRACK_TYPE_AUDIO, trackWord)
+
+    val anyOverlayOpen = showAudioTracks || showTextTracks || showOverflow || showSpeeds
+    LaunchedEffect(anyOverlayOpen) {
+        onSheetOpenChange(anyOverlayOpen)
+    }
+
+    LaunchedEffect(showSpeeds, speedChipTick) {
+        if (!showSpeeds) return@LaunchedEffect
+        delay(SPEED_CHIPS_TIMEOUT_MS.milliseconds)
+        showSpeeds = false
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -182,6 +201,10 @@ fun IplusPlayerControls(
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
                 speed = playbackParameters.speed
+            }
+
+            override fun onVolumeChanged(volume: Float) {
+                muted = volume == 0f
             }
 
             override fun onPositionDiscontinuity(
@@ -208,6 +231,13 @@ fun IplusPlayerControls(
         onDispose { player.removeListener(listener) }
     }
 
+    LaunchedEffect(activity, isActivePage) {
+        if (!isActivePage && rotation != IplusPlayerRotation.AUTO) {
+            rotation = IplusPlayerRotation.AUTO
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
     DisposableEffect(activity) {
         onDispose {
             if (rotation != IplusPlayerRotation.AUTO) {
@@ -225,12 +255,27 @@ fun IplusPlayerControls(
                 position = current
             }
             duration = player.duration.coerceAtLeast(0)
+            bufferedPosition = player.bufferedPosition.coerceAtLeast(0)
             delay(PROGRESS_INTERVAL_MS.milliseconds)
         }
     }
 
     LaunchedEffect(visible) {
-        if (!visible) expanded = false
+        if (!visible) {
+            showOverflow = false
+            showSpeeds = false
+        }
+    }
+
+    val rotationLabel = when (rotation) {
+        IplusPlayerRotation.AUTO -> stringResource(Res.string.player_rotation_auto)
+        IplusPlayerRotation.LANDSCAPE -> stringResource(Res.string.player_rotation_landscape)
+        IplusPlayerRotation.PORTRAIT -> stringResource(Res.string.player_rotation_portrait)
+    }
+    val scalingLabel = when (resizeMode) {
+        IplusPlayerResizeMode.FIT -> stringResource(Res.string.player_scaling_fit)
+        IplusPlayerResizeMode.ZOOM -> stringResource(Res.string.player_scaling_zoom)
+        IplusPlayerResizeMode.FILL -> stringResource(Res.string.player_scaling_fill)
     }
 
     AnimatedVisibility(
@@ -246,7 +291,7 @@ fun IplusPlayerControls(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.Black.copy(alpha = 0.65f),
+                                Color.Black.copy(alpha = 0.72f),
                                 Color.Transparent,
                                 Color.Transparent,
                                 Color.Black.copy(alpha = 0.85f)
@@ -254,193 +299,173 @@ fun IplusPlayerControls(
                         )
                     )
             ) {
-                Box(
+                // Decluttered Top Bar (Lock, PiP, Mute, Overflow)
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
-                        .padding(top = TOP_BAR_HEIGHT + 4.dp, end = 14.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .padding(top = TOP_BAR_HEIGHT + 4.dp, end = 12.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(Color.Black.copy(alpha = 0.55f))
                         .border(
-                            width = 1.dp,
-                            color = Color.White.copy(alpha = 0.18f),
-                            shape = RoundedCornerShape(20.dp)
+                            width = CraftSizes.Hairline,
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(16.dp)
                         )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                CompositionLocalProvider(
-                                    LocalLayoutDirection provides LayoutDirection.Ltr
-                                ) {
-                                    ExtraControl(expanded || audioOnly) {
-                                        ControlButton(
-                                            icon = if (muted) {
-                                                Icons.AutoMirrored.Filled.VolumeOff
-                                            } else {
-                                                Icons.AutoMirrored.Filled.VolumeUp
-                                            },
-                                            description = if (muted) {
-                                                stringResource(Res.string.player_unmute)
-                                            } else {
-                                                stringResource(Res.string.player_mute)
-                                            },
-                                            active = muted,
-                                            onClick = {
-                                                onInteraction()
-                                                muted = !muted
-                                                player.volume = if (muted) 0f else 1f
-                                            }
-                                        )
-                                    }
-                                    if (onEnterPip != null && !audioOnly) {
-                                        ControlButton(
-                                            icon = Icons.Filled.PictureInPictureAlt,
-                                            description = stringResource(
-                                                Res.string.player_picture_in_picture
-                                            ),
-                                            onClick = {
-                                                onInteraction()
-                                                onEnterPip()
-                                            }
-                                        )
-                                    }
-                                    if (onScreenshot != null && !audioOnly) {
-                                        ControlButton(
-                                            icon = Icons.Filled.PhotoCamera,
-                                            description = if (com.novo.drive.presentation.common.isBengaliUi()) "ক্যাপচার স্ক্রিনশট" else "Capture screenshot",
-                                            onClick = {
-                                                onInteraction()
-                                                onScreenshot()
-                                            }
-                                        )
-                                    }
-                                    if (!audioOnly) {
-                                        ControlButton(
-                                            icon = Icons.Filled.Lock,
-                                            description = stringResource(Res.string.player_lock_controls),
-                                            onClick = {
-                                                onInteraction()
-                                                onLock()
-                                            }
-                                        )
-                                    }
-                                    if (!audioOnly) {
-                                        ExtraControl(expanded) {
-                                            ControlButton(
-                                                icon = rotation.icon,
-                                                description = rotation.description,
-                                                active = rotation != IplusPlayerRotation.AUTO,
-                                                onClick = {
-                                                    onInteraction()
-                                                    rotation = rotation.next()
-                                                    activity?.requestedOrientation = rotation.orientation
-                                                }
-                                            )
-                                        }
-                                    }
-                                    if (!audioOnly) {
-                                        ExtraControl(expanded) {
-                                            ControlButton(
-                                                icon = resizeMode.icon,
-                                                description = resizeMode.description,
-                                                onClick = {
-                                                    onInteraction()
-                                                    onCycleResizeMode()
-                                                }
-                                            )
-                                        }
-                                    }
-                                    ExtraControl(expanded) {
-                                        ControlButton(
-                                            icon = Icons.Filled.SlowMotionVideo,
-                                            description = stringResource(Res.string.preview_playback_speed),
-                                            active = speed != 1f,
-                                            onClick = {
-                                                onInteraction()
-                                                showSpeeds = true
-                                            }
-                                        )
-                                    }
-                                    ExtraControl(expanded) {
-                                        ControlButton(
-                                            icon = if (repeatOne) {
-                                                Icons.Filled.RepeatOne
-                                            } else {
-                                                Icons.Filled.Repeat
-                                            },
-                                            description = if (repeatOne) {
-                                                stringResource(Res.string.player_repeat_off)
-                                            } else {
-                                                stringResource(Res.string.player_repeat_one)
-                                            },
-                                            active = repeatOne,
-                                            onClick = {
-                                                onInteraction()
-                                                repeatOne = !repeatOne
-                                                player.repeatMode = if (repeatOne) {
-                                                    Player.REPEAT_MODE_ONE
-                                                } else {
-                                                    Player.REPEAT_MODE_OFF
-                                                }
-                                            }
-                                        )
-                                    }
-                                    if (!audioOnly) {
-                                        ExtraControl(expanded || textTracks.isNotEmpty()) {
-                                            ControlButton(
-                                                icon = if (subtitlesOn) {
-                                                    Icons.Filled.Subtitles
-                                                } else {
-                                                    Icons.Filled.SubtitlesOff
-                                                },
-                                                description = if (subtitlesOn) {
-                                                    stringResource(Res.string.player_hide_subtitles)
-                                                } else {
-                                                    stringResource(Res.string.player_show_subtitles)
-                                                },
-                                                active = subtitlesOn,
-                                                enabled = textTracks.isNotEmpty(),
-                                                onClick = {
-                                                    onInteraction()
-                                                    showTextTracks = true
-                                                }
-                                            )
-                                        }
-                                    }
-                                    ExtraControl(expanded || audioTracks.size > 1) {
-                                        ControlButton(
-                                            icon = Icons.Filled.Audiotrack,
-                                            description = stringResource(Res.string.player_audio_track),
-                                            enabled = audioTracks.isNotEmpty(),
-                                            onClick = {
-                                                onInteraction()
-                                                showAudioTracks = true
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                    if (!audioOnly) {
                         ControlButton(
-                            icon = if (expanded) Icons.Filled.ChevronRight else Icons.Filled.ChevronLeft,
-                            description = if (expanded) {
-                                stringResource(Res.string.player_fewer_controls)
-                            } else {
-                                stringResource(Res.string.player_more_controls)
-                            },
+                            icon = Icons.Filled.Lock,
+                            description = stringResource(Res.string.player_lock_controls),
                             onClick = {
                                 onInteraction()
-                                expanded = !expanded
+                                onLock()
                             }
                         )
+                    }
+                    if (onEnterPip != null && !audioOnly) {
+                        ControlButton(
+                            icon = Icons.Filled.PictureInPictureAlt,
+                            description = stringResource(Res.string.player_picture_in_picture),
+                            onClick = {
+                                onInteraction()
+                                onEnterPip()
+                            }
+                        )
+                    }
+                    ControlButton(
+                        icon = if (muted) {
+                            Icons.AutoMirrored.Filled.VolumeOff
+                        } else {
+                            Icons.AutoMirrored.Filled.VolumeUp
+                        },
+                        description = if (muted) {
+                            stringResource(Res.string.player_unmute)
+                        } else {
+                            stringResource(Res.string.player_mute)
+                        },
+                        active = muted,
+                        onClick = {
+                            onInteraction()
+                            muted = !muted
+                            player.volume = if (muted) 0f else 1f
+                        }
+                    )
+                    Box {
+                        ControlButton(
+                            icon = Icons.Filled.MoreVert,
+                            description = stringResource(Res.string.player_more),
+                            active = showOverflow,
+                            onClick = {
+                                onInteraction()
+                                showOverflow = true
+                            }
+                        )
+                        DropdownMenu(
+                            expanded = showOverflow,
+                            onDismissRequest = { showOverflow = false }
+                        ) {
+                            if (!audioOnly) {
+                                DropdownMenuItem(
+                                    text = { Text(rotationLabel) },
+                                    leadingIcon = { Icon(rotation.icon, contentDescription = null) },
+                                    onClick = {
+                                        showOverflow = false
+                                        onInteraction()
+                                        rotation = rotation.next()
+                                        activity?.requestedOrientation = rotation.orientation
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(scalingLabel) },
+                                    leadingIcon = { Icon(resizeMode.icon, contentDescription = null) },
+                                    onClick = {
+                                        showOverflow = false
+                                        onInteraction()
+                                        onCycleResizeMode()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (repeatOne) Res.string.player_repeat_one
+                                            else Res.string.player_repeat_off
+                                        )
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (repeatOne) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showOverflow = false
+                                    onInteraction()
+                                    repeatOne = !repeatOne
+                                    player.repeatMode = if (repeatOne) {
+                                        Player.REPEAT_MODE_ONE
+                                    } else {
+                                        Player.REPEAT_MODE_OFF
+                                    }
+                                }
+                            )
+                            if (onScreenshot != null && !audioOnly) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.player_capture_screenshot)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showOverflow = false
+                                        onInteraction()
+                                        onScreenshot()
+                                    }
+                                )
+                            }
+                            if (!audioOnly && textTracks.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (subtitlesOn) Res.string.player_hide_subtitles
+                                                else Res.string.player_show_subtitles
+                                            )
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (subtitlesOn) Icons.Filled.Subtitles
+                                            else Icons.Filled.SubtitlesOff,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflow = false
+                                        onInteraction()
+                                        showTextTracks = true
+                                    }
+                                )
+                            }
+                            if (audioTracks.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.player_audio_track)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Audiotrack, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showOverflow = false
+                                        onInteraction()
+                                        showAudioTracks = true
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -450,39 +475,131 @@ fun IplusPlayerControls(
                         playing = playing,
                         ended = ended,
                         waiting = waitingForData,
+                        seekAccumulator = seekAccumulator,
+                        onSeekScheduled = { target ->
+                            position = target
+                            pendingSeek = target
+                        },
                         onInteraction = onInteraction,
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
 
-                // Floating Frosted Glass Cinema HUD Panel
-                Box(
+                // Bottom Cinema HUD
+                val accent = IplusTheme.palette.accentPrimary
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF0B0D13).copy(alpha = 0.88f))
-                        .border(
-                            width = 1.2.dp,
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.25f),
-                                    Color.White.copy(alpha = 0.08f)
-                                )
-                            ),
-                            shape = RoundedCornerShape(22.dp)
-                        )
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    // Compact auto-dismissing horizontal Speed chips
+                    AnimatedVisibility(
+                        visible = showSpeeds,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .clip(CraftShapes.Pill)
+                                .background(Color.Black.copy(alpha = 0.85f))
+                                .border(
+                                    CraftSizes.Hairline,
+                                    Color.White.copy(alpha = 0.16f),
+                                    CraftShapes.Pill
+                                )
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SPEEDS.forEach { option ->
+                                val selected = speed == option
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clip(CraftShapes.Pill)
+                                        .background(
+                                            if (selected) accent.copy(alpha = 0.22f)
+                                            else Color.Transparent
+                                        )
+                                        .clickable {
+                                            speed = option
+                                            player.setPlaybackSpeed(option)
+                                            speedChipTick++
+                                            onInteraction()
+                                        }
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = speedLabel(option),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) accent else Color.White,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Floating scrub timestamp pill
+                    AnimatedVisibility(
+                        visible = scrubTarget != null,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        val previewMs = scrubTarget?.toLong() ?: position
+                        Box(
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .clip(CraftShapes.Pill)
+                                .background(Color.Black.copy(alpha = 0.88f))
+                                .border(
+                                    CraftSizes.Hairline,
+                                    accent.copy(alpha = 0.45f),
+                                    CraftShapes.Pill
+                                )
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "${Formatters.duration(previewMs)} / ${Formatters.duration(duration)}",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    // Bottom Control Bar
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .border(
+                                width = CraftSizes.Hairline,
+                                color = Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
                         if (audioOnly) {
                             TransportRow(
                                 player = player,
                                 playing = playing,
                                 ended = ended,
                                 waiting = waitingForData,
+                                seekAccumulator = seekAccumulator,
+                                onSeekScheduled = { target ->
+                                    position = target
+                                    pendingSeek = target
+                                },
                                 onInteraction = onInteraction,
                                 modifier = Modifier
                                     .align(Alignment.CenterHorizontally)
@@ -490,7 +607,12 @@ fun IplusPlayerControls(
                             )
                         }
 
-                        // Neon Seeker Bar
+                        val activeFraction = if (duration > 0L) {
+                            ((scrubTarget?.toLong() ?: position).toFloat() / duration.toFloat())
+                                .coerceIn(0f, 1f)
+                        } else 0f
+                        val bufferedFraction = bufferedProgressFraction(bufferedPosition, duration)
+
                         Slider(
                             value = scrubTarget ?: position.toFloat(),
                             onValueChange = { value ->
@@ -502,6 +624,7 @@ fun IplusPlayerControls(
                                     val millis = target.toLong()
                                     position = millis
                                     pendingSeek = millis
+                                    seekAccumulator.reset()
                                     player.seekTo(millis)
                                 }
                                 scrubTarget = null
@@ -509,22 +632,50 @@ fun IplusPlayerControls(
                             valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
                             colors = SliderDefaults.colors(
                                 thumbColor = Color.White,
-                                activeTrackColor = Color(0xFF00E5FF),
-                                inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                                activeTrackColor = Color.Transparent,
+                                inactiveTrackColor = Color.Transparent
                             ),
+                            track = {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(4.dp)
+                                ) {
+                                    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                                    drawRoundRect(
+                                        color = Color.White.copy(alpha = 0.20f),
+                                        size = size,
+                                        cornerRadius = radius
+                                    )
+                                    if (bufferedFraction > 0f) {
+                                        drawRoundRect(
+                                            color = Color.White.copy(alpha = 0.42f),
+                                            size = Size(size.width * bufferedFraction, size.height),
+                                            cornerRadius = radius
+                                        )
+                                    }
+                                    if (activeFraction > 0f) {
+                                        drawRoundRect(
+                                            color = accent,
+                                            topLeft = Offset.Zero,
+                                            size = Size(size.width * activeFraction, size.height),
+                                            cornerRadius = radius
+                                        )
+                                    }
+                                }
+                            },
                             thumb = {
                                 Box(
                                     modifier = Modifier
-                                        .size(16.dp)
+                                        .size(if (scrubTarget != null) 18.dp else 14.dp)
                                         .clip(CircleShape)
                                         .background(Color.White)
-                                        .border(2.5.dp, Color(0xFF00E5FF), CircleShape)
+                                        .border(2.dp, accent, CircleShape)
                                 )
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // Timestamps and Quick Utility Pills
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -541,74 +692,119 @@ fun IplusPlayerControls(
                             )
                             Spacer(modifier = Modifier.weight(1f))
 
-                            // Speed Pill
+                            // Speed Pill (>= 48dp touch height)
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 38.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
                                     .clickable {
                                         onInteraction()
-                                        showSpeeds = true
+                                        showSpeeds = !showSpeeds
+                                        speedChipTick++
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = speedLabel(speed),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (speed != 1f) Color(0xFF00E5FF) else Color.White
-                                )
-                            }
-
-                            if (textTracks.isNotEmpty()) {
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Box(
                                     modifier = Modifier
-                                        .heightIn(min = 38.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (subtitlesOn) Color(0xFF00E5FF).copy(alpha = 0.20f) else Color.White.copy(alpha = 0.10f))
-                                        .border(0.8.dp, if (subtitlesOn) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            onInteraction()
-                                            showTextTracks = true
-                                        }
+                                        .background(
+                                            if (showSpeeds || speed != 1f) accent.copy(alpha = 0.18f)
+                                            else Color.White.copy(alpha = 0.10f)
+                                        )
+                                        .border(
+                                            CraftSizes.Hairline,
+                                            if (showSpeeds || speed != 1f) accent.copy(alpha = 0.65f)
+                                            else Color.White.copy(alpha = 0.18f),
+                                            RoundedCornerShape(10.dp)
+                                        )
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = if (subtitlesOn) Icons.Filled.Subtitles else Icons.Filled.SubtitlesOff,
-                                        contentDescription = "Subtitles",
-                                        tint = if (subtitlesOn) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.70f),
-                                        modifier = Modifier.size(18.dp)
+                                    Text(
+                                        text = if (speed == 1f) {
+                                            stringResource(Res.string.player_speed) + " · 1x"
+                                        } else {
+                                            speedLabel(speed)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (speed != 1f || showSpeeds) accent else Color.White
                                     )
                                 }
                             }
 
-                            if (audioTracks.size > 1) {
-                                Spacer(modifier = Modifier.width(8.dp))
+                            if (textTracks.isNotEmpty()) {
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Box(
                                     modifier = Modifier
-                                        .heightIn(min = 38.dp)
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White.copy(alpha = 0.10f))
-                                        .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onInteraction()
+                                            showTextTracks = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                if (subtitlesOn) accent.copy(alpha = 0.20f)
+                                                else Color.White.copy(alpha = 0.10f)
+                                            )
+                                            .border(
+                                                CraftSizes.Hairline,
+                                                if (subtitlesOn) accent else Color.White.copy(alpha = 0.18f),
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (subtitlesOn) {
+                                                Icons.Filled.Subtitles
+                                            } else {
+                                                Icons.Filled.SubtitlesOff
+                                            },
+                                            contentDescription = stringResource(Res.string.player_subtitles),
+                                            tint = if (subtitlesOn) accent else Color.White.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (audioTracks.size > 1) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             onInteraction()
                                             showAudioTracks = true
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Audiotrack,
-                                        contentDescription = "Audio track",
-                                        tint = Color.White.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.10f))
+                                            .border(
+                                                CraftSizes.Hairline,
+                                                Color.White.copy(alpha = 0.18f),
+                                                RoundedCornerShape(10.dp)
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Audiotrack,
+                                            contentDescription = stringResource(Res.string.player_audio_track),
+                                            tint = Color.White.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -619,51 +815,12 @@ fun IplusPlayerControls(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White.copy(alpha = 0.70f)
+                                color = Color.White.copy(alpha = 0.72f)
                             )
                         }
                     }
                 }
             }
-        }
-    }
-
-    if (showSpeeds) {
-        ModalBottomSheet(onDismissRequest = { showSpeeds = false }) {
-            Text(
-                text = stringResource(Res.string.preview_playback_speed),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
-            )
-            SPEEDS.forEach { option ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = speed == option,
-                            role = Role.RadioButton,
-                            onClick = {
-                                speed = option
-                                player.setPlaybackSpeed(option)
-                                onInteraction()
-                            }
-                        )
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = speed == option, onClick = null)
-                    Text(
-                        text = speedLabel(option),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(start = 16.dp)
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .height(8.dp)
-            )
         }
     }
 
@@ -737,12 +894,14 @@ private fun TransportRow(
     playing: Boolean,
     ended: Boolean,
     waiting: Boolean,
+    seekAccumulator: RapidTapSeekAccumulator,
+    onSeekScheduled: (Long) -> Unit,
     onInteraction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(26.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -750,10 +909,17 @@ private fun TransportRow(
                 .size(52.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.55f))
-                .border(1.2.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                 .clickable {
                     onInteraction()
-                    player.seekTo((player.currentPosition - SEEK_STEP_MS).coerceAtLeast(0))
+                    val decision = seekAccumulator.step(
+                        currentPositionMs = player.currentPosition,
+                        durationMs = player.duration,
+                        isForward = false,
+                        nowMs = System.currentTimeMillis()
+                    )
+                    onSeekScheduled(decision.targetMs)
+                    player.seekTo(decision.targetMs)
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -765,25 +931,20 @@ private fun TransportRow(
             )
         }
 
+        val palette = IplusTheme.palette
         Box(
             modifier = Modifier
-                .size(74.dp)
+                .size(72.dp)
                 .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            Color(0xFF00E5FF),
-                            Color(0xFF0284C7)
-                        )
-                    )
-                )
+                .background(palette.accentPrimary)
                 .border(
-                    width = 2.5.dp,
+                    width = 2.dp,
                     color = Color.White.copy(alpha = 0.90f),
                     shape = CircleShape
                 )
                 .clickable {
                     onInteraction()
+                    seekAccumulator.reset()
                     when {
                         ended -> {
                             player.seekTo(0)
@@ -813,7 +974,7 @@ private fun TransportRow(
                         else -> stringResource(Res.string.player_play)
                     },
                     tint = Color.Black,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(36.dp)
                 )
             }
         }
@@ -823,11 +984,17 @@ private fun TransportRow(
                 .size(52.dp)
                 .clip(CircleShape)
                 .background(Color.Black.copy(alpha = 0.55f))
-                .border(1.2.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                 .clickable {
                     onInteraction()
-                    val limit = player.duration.coerceAtLeast(0)
-                    player.seekTo((player.currentPosition + SEEK_STEP_MS).coerceAtMost(limit))
+                    val decision = seekAccumulator.step(
+                        currentPositionMs = player.currentPosition,
+                        durationMs = player.duration,
+                        isForward = true,
+                        nowMs = System.currentTimeMillis()
+                    )
+                    onSeekScheduled(decision.targetMs)
+                    player.seekTo(decision.targetMs)
                 },
             contentAlignment = Alignment.Center
         ) {
@@ -842,17 +1009,6 @@ private fun TransportRow(
 }
 
 @Composable
-private fun ExtraControl(visible: Boolean, content: @Composable () -> Unit) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
-        exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut()
-    ) {
-        content()
-    }
-}
-
-@Composable
 private fun ControlButton(
     icon: ImageVector,
     description: String,
@@ -861,18 +1017,13 @@ private fun ControlButton(
     enabled: Boolean = true
 ) {
     val buttonShape = RoundedCornerShape(12.dp)
-    val activeColor = Color(0xFF00E5FF)
+    val activeColor = IplusTheme.palette.accentPrimary
 
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(buttonShape)
-            .background(if (active) activeColor.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
-            .border(
-                width = 1.dp,
-                color = if (active) activeColor else Color.White.copy(alpha = 0.18f),
-                shape = buttonShape
-            )
+            .background(if (active) activeColor.copy(alpha = 0.22f) else Color.Transparent)
             .clickable(
                 enabled = enabled,
                 onClick = onClick
@@ -888,14 +1039,76 @@ private fun ControlButton(
     }
 }
 
+internal fun computeSeekForwardTarget(
+    currentPositionMs: Long,
+    durationMs: Long,
+    deltaMs: Long = SEEK_STEP_MS
+): Long {
+    val raw = (currentPositionMs + deltaMs).coerceAtLeast(0L)
+    return if (durationMs > 0L) raw.coerceAtMost(durationMs) else raw
+}
+
+internal fun computeSeekBackwardTarget(
+    currentPositionMs: Long,
+    deltaMs: Long = SEEK_STEP_MS
+): Long = (currentPositionMs - deltaMs).coerceAtLeast(0L)
+
+internal fun bufferedProgressFraction(bufferedPositionMs: Long, durationMs: Long): Float {
+    if (durationMs <= 0L || bufferedPositionMs <= 0L) return 0f
+    return (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+}
+
+class RapidTapSeekAccumulator(
+    private val windowMs: Long = 900L,
+    private val stepMs: Long = SEEK_STEP_MS
+) {
+    private var lastTargetMs: Long? = null
+    private var lastTapAtMs: Long = 0L
+    private var lastForward: Boolean? = null
+    private var cumulativeSeconds: Int = 0
+
+    data class SeekDecision(val targetMs: Long, val cumulativeSeconds: Int)
+
+    fun step(
+        currentPositionMs: Long,
+        durationMs: Long,
+        isForward: Boolean,
+        nowMs: Long
+    ): SeekDecision {
+        val withinWindow = (nowMs - lastTapAtMs) < windowMs && lastTargetMs != null
+        val base = if (withinWindow) lastTargetMs!! else currentPositionMs.coerceAtLeast(0L)
+        val target = if (isForward) {
+            computeSeekForwardTarget(base, durationMs, stepMs)
+        } else {
+            computeSeekBackwardTarget(base, stepMs)
+        }
+        cumulativeSeconds = if (withinWindow && lastForward == isForward) {
+            cumulativeSeconds + (stepMs / 1000L).toInt()
+        } else {
+            (stepMs / 1000L).toInt()
+        }
+        lastTargetMs = target
+        lastTapAtMs = nowMs
+        lastForward = isForward
+        return SeekDecision(targetMs = target, cumulativeSeconds = cumulativeSeconds)
+    }
+
+    fun reset() {
+        lastTargetMs = null
+        lastTapAtMs = 0L
+        lastForward = null
+        cumulativeSeconds = 0
+    }
+}
+
 private val LocalOverVideo = compositionLocalOf { true }
 
 private fun speedLabel(speed: Float): String =
     if (speed % 1f == 0f) "${speed.toInt()}x" else "${speed}x"
 
-private val SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 3f, 4f)
+private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f)
 private const val SEEK_STEP_MS = 10_000L
 private const val PROGRESS_INTERVAL_MS = 250L
 private const val SEEK_TOLERANCE_MS = 500L
+private const val SPEED_CHIPS_TIMEOUT_MS = 3_500L
 private val TOP_BAR_HEIGHT = 64.dp
-

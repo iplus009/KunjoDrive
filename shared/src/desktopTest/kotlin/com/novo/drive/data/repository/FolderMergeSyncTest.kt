@@ -181,7 +181,9 @@ class FolderMergeSyncTest {
             filePartDao = database.filePartDao(),
             activeChannel = harness.activeChannel,
             transferRepository = unused<TransferRepository>(),
-            tombstoneDao = tombstones
+            tombstoneDao = tombstones,
+            ocrTextDao = database.ocrTextDao(),
+            cacheDao = database.cacheDao()
         )
 
         trash.emptyTrash()

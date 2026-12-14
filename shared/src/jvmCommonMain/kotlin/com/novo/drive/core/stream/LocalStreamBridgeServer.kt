@@ -4,6 +4,7 @@ import com.novo.drive.core.crypto.CryptoKeys
 import com.novo.drive.core.crypto.WrappedKeyRepository
 import com.novo.drive.core.telegram.TelegramClient
 import com.novo.drive.data.local.dao.FileDao
+import com.novo.drive.data.local.dao.FilePartDao
 import com.novo.drive.data.local.entity.FileEntity
 import com.novo.drive.data.repository.ActiveChannel
 import com.novo.drive.domain.model.FileQuerySpec
@@ -22,9 +23,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.Inet4Address
@@ -38,6 +42,7 @@ import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.Base64
+import java.util.Locale
 
 data class StreamBridgeStatus(
     val running: Boolean = false,
@@ -57,6 +62,7 @@ data class StreamBridgeStatus(
  */
 class LocalStreamBridgeServer(
     private val fileDao: FileDao,
+    private val filePartDao: FilePartDao,
     private val activeChannel: ActiveChannel,
     private val telegramClient: TelegramClient,
     private val settingsRepository: SettingsRepository,
@@ -66,19 +72,29 @@ class LocalStreamBridgeServer(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val random = SecureRandom()
     private val failedAttempts = ConcurrentHashMap<String, Pair<Int, Long>>()
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val activeRemoteDownloads = ConcurrentHashMap<Int, AtomicInteger>()
     private val activeConnectionCount = AtomicInteger(0)
+    private val lifecycleMutex = Mutex()
+    private val socketLock = Any()
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
+
+    @Volatile
+    internal var chunkMaxAttempts: Int = DEFAULT_CHUNK_MAX_ATTEMPTS
+
+    @Volatile
+    internal var chunkPollDelayMs: Long = DEFAULT_CHUNK_POLL_DELAY_MS
 
     private val _status = MutableStateFlow(StreamBridgeStatus())
     val status: StateFlow<StreamBridgeStatus> = _status.asStateFlow()
 
-    suspend fun start(requestedPort: Int = 8765): StreamBridgeStatus {
-        if (_status.value.running) return _status.value
+    suspend fun start(requestedPort: Int = 8765): StreamBridgeStatus = lifecycleMutex.withLock {
+        if (_status.value.running) return@withLock _status.value
 
         val prefs = settingsRepository.preferences.first()
-        val pin = prefs.streamBridgePin.takeIf { it.length == 4 && it.all(Char::isDigit) }
-            ?: "%04d".format(random.nextInt(10_000)).also { generated ->
+        val pin = prefs.streamBridgePin.takeIf { it.length == 4 && it.all { ch -> ch in '0'..'9' } }
+            ?: "%04d".format(Locale.ROOT, random.nextInt(10_000)).also { generated ->
                 settingsRepository.update { it.copy(streamBridgePin = generated) }
             }
 
@@ -86,42 +102,46 @@ class LocalStreamBridgeServer(
         val socket = runCatching { ServerSocket(requestedPort) }
             .getOrElse { ServerSocket(0) }
         val actualPort = socket.localPort
-        serverSocket = socket
-
         val active = StreamBridgeStatus(
             running = true,
             lanIp = ip,
             port = actualPort,
             pin = pin
         )
-        _status.value = active
-
-        acceptJob = scope.launch {
-            while (isActive && !socket.isClosed) {
-                val client = runCatching { socket.accept() }.getOrNull() ?: break
-                launch { handleClient(client) }
+        synchronized(socketLock) {
+            serverSocket = socket
+            _status.value = active
+            acceptJob = scope.launch {
+                while (isActive && !socket.isClosed) {
+                    val client = runCatching { socket.accept() }.getOrNull() ?: break
+                    launch { handleClient(client) }
+                }
             }
         }
-        return active
+        active
     }
 
     suspend fun regeneratePin(): String {
-        val newPin = "%04d".format(random.nextInt(10_000))
+        val newPin = "%04d".format(Locale.ROOT, random.nextInt(10_000))
         settingsRepository.update { it.copy(streamBridgePin = newPin) }
         _status.value = _status.value.copy(pin = newPin)
         return newPin
     }
 
     fun stop() {
-        acceptJob?.cancel()
-        acceptJob = null
-        runCatching { serverSocket?.close() }
-        serverSocket = null
-        activeConnectionCount.set(0)
+        synchronized(socketLock) {
+            acceptJob?.cancel()
+            acceptJob = null
+            runCatching { serverSocket?.close() }
+            serverSocket = null
+        }
+        activeSockets.forEach { sock -> runCatching { sock.close() } }
+        activeSockets.clear()
         _status.update { it.copy(running = false, activeConnections = 0) }
     }
 
     private fun handleClient(socket: Socket) {
+        activeSockets.add(socket)
         val currentConnections = activeConnectionCount.incrementAndGet()
         _status.update { it.copy(activeConnections = currentConnections) }
         try {
@@ -132,7 +152,7 @@ class LocalStreamBridgeServer(
             val requestLine = readAsciiLine(input) ?: return
             val parts = requestLine.split(' ')
             if (parts.size < 2) return
-            val method = parts[0].uppercase()
+            val method = parts[0].uppercase(Locale.ROOT)
             val rawTarget = parts[1]
 
             val headers = mutableMapOf<String, String>()
@@ -141,7 +161,7 @@ class LocalStreamBridgeServer(
                 if (line.isEmpty()) break
                 val colon = line.indexOf(':')
                 if (colon > 0) {
-                    headers[line.substring(0, colon).trim().lowercase()] =
+                    headers[line.substring(0, colon).trim().lowercase(Locale.ROOT)] =
                         line.substring(colon + 1).trim()
                 }
             }
@@ -159,6 +179,10 @@ class LocalStreamBridgeServer(
             }
 
             if (!isAuthorized(query, headers, activePin)) {
+                if (failedAttempts.size >= MAX_TRACKED_CLIENT_IPS) {
+                    failedAttempts.entries.removeIf { it.value.second <= now }
+                    if (failedAttempts.size >= MAX_TRACKED_CLIENT_IPS) failedAttempts.clear()
+                }
                 val currentFails = (failedAttempts[clientIp]?.first ?: 0) + 1
                 if (currentFails >= 10) {
                     failedAttempts[clientIp] = Pair(currentFails, now + 5 * 60 * 1000L) // 5 min lockout
@@ -183,7 +207,7 @@ class LocalStreamBridgeServer(
                     sendHtmlCatalog(output, files, activePin, setPinCookie)
                 }
                 path.startsWith("/stream/") -> {
-                    val fileId = URLDecoder.decode(path.removePrefix("/stream/").substringBefore('/'), "UTF-8")
+                    val fileId = decodePathSegment(path.removePrefix("/stream/").substringBefore('/'))
                     val entity = runBlocking { fileDao.byId(fileId) }
                     val currentChatId = runBlocking { activeChannel.id() }
                     if (entity == null || entity.isHidden || entity.trashedAt != null ||
@@ -194,9 +218,11 @@ class LocalStreamBridgeServer(
                     }
                 }
                 path.startsWith("/dav/") -> {
-                    val fileName = URLDecoder.decode(path.removePrefix("/dav/").trim('/'), "UTF-8")
+                    val decoded = decodePathSegment(path.removePrefix("/dav/").trim('/'))
                     val files = runBlocking { loadStreamableFiles() }
-                    val entity = files.firstOrNull { it.name == fileName }
+                    val entity = files.firstOrNull { it.id == decoded }
+                        ?: files.firstOrNull { "${it.id}_${it.name}" == decoded }
+                        ?: files.firstOrNull { it.name == decoded }
                     if (entity == null) {
                         sendSimple(output, "404 Not Found", "text/plain", "Not found")
                     } else {
@@ -207,11 +233,17 @@ class LocalStreamBridgeServer(
             }
         } catch (_: Throwable) {
         } finally {
+            activeSockets.remove(socket)
             runCatching { socket.close() }
             val remainingConnections = activeConnectionCount.decrementAndGet().coerceAtLeast(0)
-            _status.update { it.copy(activeConnections = remainingConnections) }
+            _status.update {
+                it.copy(activeConnections = if (it.running) remainingConnections else 0)
+            }
         }
     }
+
+    private fun decodePathSegment(segment: String): String =
+        URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8")
 
     private suspend fun loadStreamableFiles(): List<FileEntity> {
         val chatId = activeChannel.id()
@@ -259,8 +291,37 @@ class LocalStreamBridgeServer(
         val end = range.end
         val isPartial = range.isPartial
         val contentLength = (end - start + 1).coerceAtLeast(0L)
+
+        // Resolve backing media source BEFORE committing HTTP 200/206 response headers.
+        val remoteParts = if (localFile == null && entity.partCount > 1) {
+            runBlocking { filePartDao.partsOf(entity.id) }.sortedBy { it.partIndex }
+        } else {
+            emptyList()
+        }
+        val overlappingParts = if (remoteParts.size > 1) {
+            remoteParts.filter { part ->
+                val partStart = part.plainOffset
+                val partEnd = part.plainOffset + part.plainSize - 1
+                partEnd >= start && partStart <= end
+            }
+        } else {
+            emptyList()
+        }
+        val singleRemoteFileId = if (localFile == null && remoteParts.size <= 1) entity.remoteFileId else null
+        val sourceAvailable = localFile != null ||
+            (remoteParts.size > 1 && overlappingParts.isNotEmpty() && overlappingParts.all { !it.remoteFileId.isNullOrBlank() }) ||
+            !singleRemoteFileId.isNullOrBlank()
+        if (!sourceAvailable) {
+            sendSimple(output, "404 Not Found", "text/plain", "Media source unavailable")
+            return
+        }
+
         val statusLine = if (isPartial) "206 Partial Content" else "200 OK"
-        val safeMime = entity.mimeType.ifBlank { "application/octet-stream" }
+        val safeMime = entity.mimeType
+            .replace("\r", "")
+            .replace("\n", "")
+            .trim()
+            .ifBlank { "application/octet-stream" }
 
         val headerText = buildString {
             append("HTTP/1.1 $statusLine\r\n")
@@ -274,7 +335,6 @@ class LocalStreamBridgeServer(
             append("ETag: \"${entity.id.hashCode().toUInt().toString(16)}-${totalSize}\"\r\n")
             append("Last-Modified: ${java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.Instant.ofEpochMilli(localFile?.lastModified() ?: 0L).atZone(java.time.ZoneOffset.UTC))}\r\n")
             append("Cache-Control: public, max-age=86400\r\n")
-            append("Access-Control-Allow-Origin: *\r\n")
             append("Connection: close\r\n\r\n")
         }
         output.write(headerText.encodeToByteArray())
@@ -298,18 +358,50 @@ class LocalStreamBridgeServer(
             return
         }
 
-        val remoteFileId = entity.remoteFileId ?: return
+        if (remoteParts.size > 1) {
+            runBlocking {
+                for (part in overlappingParts) {
+                    val partStart = part.plainOffset
+                    val partRemoteId = part.remoteFileId?.takeIf { it.isNotBlank() }
+                        ?: throw IOException("Missing remoteFileId for part ${part.partIndex}")
+                    val localStart = (start - partStart).coerceAtLeast(0L)
+                    val localEnd = (end - partStart).coerceAtMost(part.plainSize - 1)
+                    streamRemoteRange(output, partRemoteId, localStart, localEnd)
+                }
+            }
+            return
+        }
+
+        val remoteFileId = singleRemoteFileId ?: return
         runBlocking {
-            val resolved = telegramClient.resolveFile(remoteFileId)
+            streamRemoteRange(output, remoteFileId, start, end)
+        }
+    }
+
+    private suspend fun streamRemoteRange(
+        output: OutputStream,
+        remoteFileId: String,
+        start: Long,
+        end: Long
+    ) {
+        val contentLength = (end - start + 1).coerceAtLeast(0L)
+        if (contentLength <= 0L) return
+        val resolved = telegramClient.resolveFile(remoteFileId)
+        val refCount = activeRemoteDownloads.computeIfAbsent(resolved.fileId) { AtomicInteger(0) }
+        refCount.incrementAndGet()
+        try {
             var cursor = start
             val chunkSize = 256L * 1024L
-            var lastRequestedOffset = start
+            var lastRequestedOffset = -1L
+            var lastRequestAtMs = 0L
             telegramClient.requestFileRange(resolved.fileId, start, contentLength)
+            lastRequestedOffset = start
+            lastRequestAtMs = System.currentTimeMillis()
             while (cursor <= end) {
                 val want = minOf(chunkSize, end - cursor + 1)
                 var attempts = 0
                 var chunk: ByteArray? = null
-                while (attempts < 200) {
+                while (attempts < chunkMaxAttempts) {
                     val info = telegramClient.getFileInfo(resolved.fileId)
                     val availableEnd = info.downloadOffset + info.downloadedPrefixSize
                     val availableBytes = (availableEnd - cursor).coerceAtLeast(0L)
@@ -320,19 +412,31 @@ class LocalStreamBridgeServer(
                         }.getOrNull()
                         if (chunk != null && chunk.isNotEmpty()) break
                     } else if (!info.isDownloadingActive || cursor < info.downloadOffset || cursor > availableEnd + chunkSize) {
-                        if (lastRequestedOffset != cursor) {
+                        val nowMs = System.currentTimeMillis()
+                        val shouldReissue = lastRequestedOffset != cursor ||
+                            !info.isDownloadingActive ||
+                            (nowMs - lastRequestAtMs) >= 1_500L
+                        if (shouldReissue) {
                             lastRequestedOffset = cursor
+                            lastRequestAtMs = nowMs
                             telegramClient.requestFileRange(resolved.fileId, cursor, end - cursor + 1)
                         }
                     }
-                    delay(150)
+                    delay(chunkPollDelayMs)
                     attempts++
                 }
-                val bytes = chunk ?: break
+                val bytes = chunk
+                    ?: throw IOException("Timed out waiting for remote stream chunk at offset $cursor for $remoteFileId")
                 output.write(bytes)
                 cursor += bytes.size
             }
             output.flush()
+        } finally {
+            val remaining = refCount.decrementAndGet()
+            if (remaining <= 0) {
+                activeRemoteDownloads.remove(resolved.fileId, refCount)
+                runCatching { telegramClient.cancelFileDownload(resolved.fileId) }
+            }
         }
     }
 
@@ -425,7 +529,7 @@ class LocalStreamBridgeServer(
         val rows = files.joinToString("\n") { f ->
             val encName = URLEncoder.encode(f.name, "UTF-8")
             val url = "/stream/${f.id}/$encName?pin=$pin"
-            val sizeMb = "%.1f MB".format(f.sizeBytes / (1024.0 * 1024.0))
+            val sizeMb = "%.1f MB".format(Locale.ROOT, f.sizeBytes / (1024.0 * 1024.0))
             val tag = when {
                 f.mimeType.startsWith("video/") -> "🎬 Video"
                 f.mimeType.startsWith("audio/") -> "🎵 Audio"
@@ -447,7 +551,7 @@ class LocalStreamBridgeServer(
             </body></html>
         """.trimIndent()
         val bytes = html.encodeToByteArray()
-        val cookieHeader = if (setCookie) "Set-Cookie: novo_pin=$pin; Path=/; HttpOnly\r\n" else ""
+        val cookieHeader = if (setCookie) "Set-Cookie: kunjo_pin=$pin; Path=/; HttpOnly; SameSite=Strict\r\n" else ""
         val header = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
                 cookieHeader +
                 "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
@@ -466,8 +570,10 @@ class LocalStreamBridgeServer(
     }
 
     private fun sendDavPropfind(output: OutputStream, files: List<FileEntity>) {
+        val nameCounts = files.groupingBy { it.name }.eachCount()
         val itemsXml = files.joinToString("") { f ->
-            val href = "/dav/" + URLEncoder.encode(f.name, "UTF-8").replace("+", "%20")
+            val uniqueSegment = if ((nameCounts[f.name] ?: 0) > 1) "${f.id}_${f.name}" else f.name
+            val href = "/dav/" + URLEncoder.encode(uniqueSegment, "UTF-8").replace("+", "%20")
             """
             <D:response>
               <D:href>$href</D:href>
@@ -535,5 +641,11 @@ class LocalStreamBridgeServer(
         }
         "127.0.0.1"
     }.getOrDefault("127.0.0.1")
+
+    private companion object {
+        const val MAX_TRACKED_CLIENT_IPS = 1024
+        const val DEFAULT_CHUNK_MAX_ATTEMPTS = 200
+        const val DEFAULT_CHUNK_POLL_DELAY_MS = 150L
+    }
 }
 

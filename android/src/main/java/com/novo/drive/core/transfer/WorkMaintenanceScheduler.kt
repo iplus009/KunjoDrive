@@ -86,8 +86,14 @@ class WorkMaintenanceScheduler(
 
         workManager.enqueueUniquePeriodicWork(
             TrashCleanupWorker.UNIQUE_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<TrashCleanupWorker>(1, TimeUnit.DAYS).build()
+            ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<TrashCleanupWorker>(1, TimeUnit.DAYS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
         )
 
         workManager.enqueueUniquePeriodicWork(

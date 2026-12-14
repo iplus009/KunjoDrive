@@ -2,12 +2,15 @@ package com.novo.drive.presentation.note
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -136,18 +139,25 @@ fun NoteEditorScreen(
             LoadingState(modifier = Modifier.padding(padding))
             return@Scaffold
         }
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(padding),
+            contentAlignment = Alignment.TopCenter
         ) {
-            TextField(
-                value = state.title,
-                onValueChange = viewModel::setTitle,
-                placeholder = {
-                    Text(
-                        text = stringResource(Res.string.note_title_hint),
-                        style = MaterialTheme.typography.headlineSmall
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+            ) {
+                TextField(
+                    value = state.title,
+                    onValueChange = viewModel::setTitle,
+                    placeholder = {
+                        Text(
+                            text = stringResource(Res.string.note_title_hint),
+                            style = MaterialTheme.typography.headlineSmall
                     )
                 },
                 textStyle = MaterialTheme.typography.headlineSmall,
@@ -179,6 +189,7 @@ fun NoteEditorScreen(
                     .weight(1f)
                     .padding(bottom = SAVE_BUTTON_CLEARANCE)
             )
+            }
         }
     }
 }

@@ -97,6 +97,10 @@ class SettingsRepositoryImpl(
             bedtimeEndHour = this[PreferenceKeys.BEDTIME_END_HOUR]
                 ?: defaults.bedtimeEndHour,
             maxCacheSizeMb = this[PreferenceKeys.MAX_CACHE_SIZE_MB] ?: defaults.maxCacheSizeMb,
+            thumbnailCacheVersion = this[PreferenceKeys.THUMBNAIL_CACHE_VERSION]
+                ?: defaults.thumbnailCacheVersion,
+            autoPreviewLimitMb = this[PreferenceKeys.AUTO_PREVIEW_LIMIT_MB]
+                ?: defaults.autoPreviewLimitMb,
             trashAutoClearDays = this[PreferenceKeys.TRASH_AUTO_CLEAR_DAYS]
                 ?: defaults.trashAutoClearDays,
             blockScreenCapture = this[PreferenceKeys.BLOCK_SCREEN_CAPTURE]
@@ -195,6 +199,12 @@ class SettingsRepositoryImpl(
                 ?: defaults.preferredAudioLanguage,
             preferredSubtitleLanguage = this[PreferenceKeys.PREFERRED_SUBTITLE_LANGUAGE]
                 ?: defaults.preferredSubtitleLanguage,
+            audioEqualizerPreset = this[PreferenceKeys.AUDIO_EQUALIZER_PRESET]
+                ?: defaults.audioEqualizerPreset,
+            audioBoostMultiplier = this[PreferenceKeys.AUDIO_BOOST_MULTIPLIER]
+                ?: defaults.audioBoostMultiplier,
+            audioPlaybackSpeed = this[PreferenceKeys.AUDIO_PLAYBACK_SPEED]
+                ?: defaults.audioPlaybackSpeed,
             backupNotifications = this[PreferenceKeys.BACKUP_NOTIFICATIONS]
                 ?: defaults.backupNotifications,
             failureNotifications = this[PreferenceKeys.FAILURE_NOTIFICATIONS]
@@ -232,6 +242,8 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.BEDTIME_START_HOUR] = prefs.bedtimeStartHour
         this[PreferenceKeys.BEDTIME_END_HOUR] = prefs.bedtimeEndHour
         this[PreferenceKeys.MAX_CACHE_SIZE_MB] = prefs.maxCacheSizeMb
+        this[PreferenceKeys.THUMBNAIL_CACHE_VERSION] = prefs.thumbnailCacheVersion
+        this[PreferenceKeys.AUTO_PREVIEW_LIMIT_MB] = prefs.autoPreviewLimitMb
         this[PreferenceKeys.TRASH_AUTO_CLEAR_DAYS] = prefs.trashAutoClearDays
         this[PreferenceKeys.BLOCK_SCREEN_CAPTURE] = prefs.blockScreenCapture
         this[PreferenceKeys.APP_LOCK_ENABLED] = prefs.appLockEnabled
@@ -301,6 +313,9 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.STREAM_BEFORE_DOWNLOAD] = prefs.streamBeforeDownload
         this[PreferenceKeys.PREFERRED_AUDIO_LANGUAGE] = prefs.preferredAudioLanguage
         this[PreferenceKeys.PREFERRED_SUBTITLE_LANGUAGE] = prefs.preferredSubtitleLanguage
+        this[PreferenceKeys.AUDIO_EQUALIZER_PRESET] = prefs.audioEqualizerPreset
+        this[PreferenceKeys.AUDIO_BOOST_MULTIPLIER] = prefs.audioBoostMultiplier
+        this[PreferenceKeys.AUDIO_PLAYBACK_SPEED] = prefs.audioPlaybackSpeed
         this[PreferenceKeys.BACKUP_NOTIFICATIONS] = prefs.backupNotifications
         this[PreferenceKeys.FAILURE_NOTIFICATIONS] = prefs.failureNotifications
         this[PreferenceKeys.TRANSFER_CONCURRENCY] = prefs.transferConcurrency

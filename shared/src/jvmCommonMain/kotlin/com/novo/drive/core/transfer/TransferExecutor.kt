@@ -6,12 +6,12 @@ import com.novo.drive.core.crypto.StreamCrypto
 import com.novo.drive.core.crypto.WrappedKeyRepository
 import com.novo.drive.core.family.FamilyPolicyGuard
 import com.novo.drive.core.family.FamilyUploadCheck
-import kotlinx.coroutines.delay
 import com.novo.drive.core.files.AppStoragePaths
 import com.novo.drive.core.files.DownloadWriter
 import com.novo.drive.core.files.FileImporter
 import com.novo.drive.core.files.Hashing
 import com.novo.drive.core.files.LocalCopyDeleter
+import com.novo.drive.core.media.ThumbnailMemoryCache
 import com.novo.drive.core.media.ThumbnailStore
 import com.novo.drive.core.telegram.TelegramClient
 import com.novo.drive.core.telegram.TelegramDownloadEvent
@@ -35,6 +35,7 @@ import com.novo.drive.domain.model.TransferState
 import com.novo.drive.domain.model.TransferType
 import com.novo.drive.domain.repository.SettingsRepository
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -46,9 +47,14 @@ import java.io.File
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
+private object NoOpThumbnailMemoryCache : ThumbnailMemoryCache {
+    override fun remove(fileId: String) = Unit
+    override fun clear() = Unit
+}
+
 /**
- * Pause and cancel are cooperative: the row is checked on each progress event and TDLib is stopped
- * by aborting collection.
+ * Pause and cancel are cooperative: the row is checked on each progress event and polled during
+ * stalls so TDLib is stopped promptly by aborting collection.
  */
 class TransferExecutor(
     private val messages: TransferErrorMessages,
@@ -68,16 +74,25 @@ class TransferExecutor(
     private val filePartDao: FilePartDao,
     private val partUploader: PartUploader,
     private val partDownloader: PartDownloader,
-    private val apkIconUploader: ApkIconUploader,
-    private val localCopyDeleter: LocalCopyDeleter
+    private val apkIconUploader: ThumbnailSidecarUploader,
+    private val localCopyDeleter: LocalCopyDeleter,
+    private val thumbnailMemoryCache: ThumbnailMemoryCache = NoOpThumbnailMemoryCache,
+    private val stallTimeoutMs: Long = STALL_TIMEOUT_MS,
+    private val controlPollMs: Long = CONTROL_POLL_MS
 ) {
 
     /**
      * A dead connection stops emitting without an error, which would leave the row RUNNING forever.
+     * Polls [checkControl] while idle so PAUSED/CANCELLED abort stalled transfers promptly.
      */
-    private fun <T> Flow<T>.failWhenIdle(message: String): Flow<T> = channelFlow {
+    private fun <T> Flow<T>.failWhenIdleOrControlled(
+        transferId: String,
+        message: String,
+        stallTimeoutMs: Long = this@TransferExecutor.stallTimeoutMs,
+        controlPollMs: Long = this@TransferExecutor.controlPollMs
+    ): Flow<T> = channelFlow {
         val relay = Channel<T>(Channel.BUFFERED)
-        launch {
+        val collectorJob = launch {
             try {
                 collect { relay.send(it) }
                 relay.close()
@@ -85,13 +100,26 @@ class TransferExecutor(
                 relay.close(e)
             }
         }
-        while (true) {
-            val received =
-                withTimeoutOrNull(STALL_TIMEOUT_MS.milliseconds) { relay.receiveCatching() }
-                    ?: throw TelegramException(STALL_CODE, message)
-            received.exceptionOrNull()?.let { throw it }
-            if (received.isClosed) break
-            send(received.getOrThrow())
+        try {
+            var idleMs = 0L
+            while (true) {
+                val stepMs = minOf(controlPollMs, (stallTimeoutMs - idleMs).coerceAtLeast(1L))
+                val received = withTimeoutOrNull(stepMs.milliseconds) { relay.receiveCatching() }
+                if (received != null) {
+                    idleMs = 0L
+                    received.exceptionOrNull()?.let { throw it }
+                    if (received.isClosed) break
+                    send(received.getOrThrow())
+                } else {
+                    checkControl(transferId)
+                    idleMs += stepMs
+                    if (idleMs >= stallTimeoutMs) {
+                        throw TelegramException(STALL_CODE, message)
+                    }
+                }
+            }
+        } finally {
+            collectorJob.cancel()
         }
     }
 
@@ -115,104 +143,111 @@ class TransferExecutor(
         if (!sourceFile.exists()) return TransferOutcome.Failed(messages.localFileGone)
 
         val prefs = settingsRepository.preferences.first()
-        val chatId = transfer.chatId
-            ?: entity.chatId
-            ?: telegramClient.ensureStorageChat(prefs.storageChatId).also { resolved ->
-                if (resolved != prefs.storageChatId) {
-                    settingsRepository.update { it.copy(storageChatId = resolved) }
-                }
-            }
-
         val encrypt = prefs.encryptFiles && prefs.keyBackupCreated
         val uploadSize = sourceFile.length()
-        val currentRemoteBytes = if (prefs.isFamilyMember) {
-            fileDao.observeHomeAggregates(chatId).first().remoteBytes
-        } else {
-            0L
-        }
-        when (val check = FamilyPolicyGuard.validateUpload(prefs, uploadSize, currentRemoteBytes)) {
-            is FamilyUploadCheck.Allowed -> Unit
-            is FamilyUploadCheck.Denied -> {
-                fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.FAILED)
-                return TransferOutcome.Failed(check.reason)
-            }
-        }
-        val sizeChanged = entity.sizeBytes != uploadSize
-        val hashUpFront = uploadSize <= EAGER_HASH_LIMIT ||
-                !splitsIntoParts(entity, sourceFile, encrypt)
-        val contentHash = when {
-            !hashUpFront -> entity.contentHash
-            sizeChanged -> Hashing.sha256(sourceFile)
-            else -> entity.contentHash ?: Hashing.sha256(sourceFile)
-        }
-        if (sizeChanged || (contentHash != null && contentHash != entity.contentHash)) {
-            fileDao.upsert(entity.copy(sizeBytes = uploadSize, contentHash = contentHash))
-        }
-        val supersededMessageId = entity.messageId
-            ?.takeIf { entity.chatId == chatId && filePartDao.countOf(entity.id) == 0 }
-
-        val rawIconPath = thumbnailStore.uploadThumbnailFile(entity.id)?.absolutePath
-        val iconFileId = apkIconUploader.uploadIconIfApk(entity, chatId, encrypt)
-        val previewPath = if (encrypt) null else rawIconPath
-
-        val manifest = RemoteFileManifest(
-            fileId = entity.id,
-            name = entity.name,
-            folderPath = folderPathResolver.pathOf(entity.folderId),
-            folderId = entity.folderId,
-            mimeType = entity.mimeType,
-            sizeBytes = uploadSize,
-            contentHash = contentHash,
-            hidden = entity.isHidden,
-            archived = entity.isArchived,
-            encrypted = encrypt,
-            createdAt = entity.createdAt,
-            modifiedAt = entity.modifiedAt,
-            width = entity.width,
-            height = entity.height,
-            durationMs = entity.durationMs,
-            iconFileId = iconFileId
-        )
-        val caption = manifestCodec.encode(manifest, encrypt)
-
-        fileDao.setBackupState(entity.id, BackupState.UPLOADING)
-
-        if (splitsIntoParts(entity, sourceFile, encrypt)) {
-            return uploadInParts(
-                transfer = transfer,
-                entity = entity,
-                sourceFile = sourceFile,
-                localPath = localPath,
-                chatId = chatId,
-                manifest = manifest,
-                encrypt = encrypt,
-                contentHash = contentHash,
-                supersededMessageId = supersededMessageId,
-                previewPath = previewPath,
-                safeUploadSpeedKbps = prefs.safeUploadSpeedKbps
-            )
-        }
-
         var stagingFile: File? = null
-        val (uploadPath, uploadName) = if (encrypt) {
-            val staging = File(stagingDir(), "${entity.id}.tde")
-            val key = wrappedKeyRepository.getOrCreate(CryptoKeys.CONTENT)
-            sourceFile.inputStream().use { input ->
-                staging.outputStream().buffered().use { output ->
-                    streamCrypto.encryptStream(key, input, output)
+        var rawIconFile: File? = null
+        return try {
+            val chatId = transfer.chatId
+                ?: entity.chatId
+                ?: telegramClient.ensureStorageChat(prefs.storageChatId).also { resolved ->
+                    if (resolved != prefs.storageChatId) {
+                        settingsRepository.update { it.copy(storageChatId = resolved) }
+                    }
+                }
+
+            val currentRemoteBytes = if (prefs.isFamilyMember) {
+                fileDao.observeHomeAggregates(chatId).first().remoteBytes
+            } else {
+                0L
+            }
+            when (val check = FamilyPolicyGuard.validateUpload(prefs, uploadSize, currentRemoteBytes)) {
+                is FamilyUploadCheck.Allowed -> Unit
+                is FamilyUploadCheck.Denied -> {
+                    fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.FAILED)
+                    return TransferOutcome.Failed(check.reason)
                 }
             }
-            stagingFile = staging
-            staging.absolutePath to "${entity.id}.tde"
-        } else {
-            sourceFile.absolutePath to entity.name
-        }
+            val sizeChanged = entity.sizeBytes != uploadSize
+            val hashUpFront = uploadSize <= EAGER_HASH_LIMIT ||
+                    !splitsIntoParts(entity, sourceFile, encrypt)
+            val contentHash = when {
+                sizeChanged && hashUpFront -> Hashing.sha256(sourceFile)
+                sizeChanged -> null // Force PartUploader to recompute SHA-256 for modified >512MB files
+                !hashUpFront -> entity.contentHash
+                else -> entity.contentHash ?: Hashing.sha256(sourceFile)
+            }
+            val activeEntity = if (sizeChanged || contentHash != entity.contentHash) {
+                entity.copy(sizeBytes = uploadSize, contentHash = contentHash).also { fileDao.upsert(it) }
+            } else {
+                entity
+            }
+            val supersededMessageId = activeEntity.messageId
+                ?.takeIf { activeEntity.chatId == chatId && filePartDao.countOf(activeEntity.id) == 0 }
 
-        val startedAt = System.currentTimeMillis()
-        val ticker = ProgressTicker()
-        var baselineBytes: Long? = null
+            val rawIconPath = thumbnailStore.uploadThumbnailFile(activeEntity.id)?.absolutePath
+            rawIconFile = rawIconPath?.let(::File)
+            val iconFileId = if (rawIconPath != null) {
+                apkIconUploader.uploadSidecarIfNeeded(activeEntity, chatId, encrypt, rawIconPath)
+            } else {
+                null
+            }
+            val previewPath = if (encrypt) null else rawIconPath
 
-        return try {
+            val manifest = RemoteFileManifest(
+                fileId = activeEntity.id,
+                name = activeEntity.name,
+                folderPath = folderPathResolver.pathOf(activeEntity.folderId),
+                folderId = activeEntity.folderId,
+                mimeType = activeEntity.mimeType,
+                sizeBytes = uploadSize,
+                contentHash = contentHash,
+                hidden = activeEntity.isHidden,
+                archived = activeEntity.isArchived,
+                encrypted = encrypt,
+                createdAt = activeEntity.createdAt,
+                modifiedAt = activeEntity.modifiedAt,
+                width = activeEntity.width,
+                height = activeEntity.height,
+                durationMs = activeEntity.durationMs,
+                iconFileId = iconFileId
+            )
+            val caption = manifestCodec.encode(manifest, encrypt)
+
+            fileDao.setBackupState(activeEntity.id, BackupState.UPLOADING)
+
+            if (splitsIntoParts(activeEntity, sourceFile, encrypt)) {
+                return uploadInParts(
+                    transfer = transfer,
+                    entity = activeEntity,
+                    sourceFile = sourceFile,
+                    localPath = localPath,
+                    chatId = chatId,
+                    manifest = manifest,
+                    encrypt = encrypt,
+                    contentHash = contentHash,
+                    supersededMessageId = supersededMessageId,
+                    previewPath = previewPath
+                )
+            }
+
+            val (uploadPath, uploadName) = if (encrypt) {
+                val staging = File(stagingDir(), "${activeEntity.id}.tde")
+                val key = wrappedKeyRepository.getOrCreate(CryptoKeys.CONTENT)
+                sourceFile.inputStream().use { input ->
+                    staging.outputStream().buffered().use { output ->
+                        streamCrypto.encryptStream(key, input, output)
+                    }
+                }
+                stagingFile = staging
+                staging.absolutePath to "${activeEntity.id}.tde"
+            } else {
+                sourceFile.absolutePath to activeEntity.name
+            }
+
+            val ticker = ProgressTicker()
+            var baselineBytes: Long? = null
+
             var outcome: TransferOutcome =
                 TransferOutcome.Failed(messages.uploadEnded)
             telegramClient.uploadDocument(
@@ -222,20 +257,14 @@ class TransferExecutor(
                 mimeType = if (encrypt) "application/octet-stream" else entity.mimeType,
                 caption = caption,
                 thumbnailPath = previewPath
-            ).failWhenIdle(messages.uploadStalled).collect { event ->
+            ).failWhenIdleOrControlled(transfer.id, messages.uploadStalled).collect { event ->
                 currentCoroutineContext().ensureActive()
                 when (event) {
                     is TelegramUploadEvent.Started -> Unit
                     is TelegramUploadEvent.Progress -> {
                         val now = System.currentTimeMillis()
-                        val anchor = recordProgress(
+                        baselineBytes = recordProgress(
                             transfer.id, ticker, baselineBytes, event.transferredBytes, now
-                        )
-                        baselineBytes = anchor
-                        paceUploadSpeed(
-                            startedAt,
-                            (event.transferredBytes - anchor).coerceAtLeast(0L),
-                            prefs.safeUploadSpeedKbps
                         )
                         checkControl(transfer.id)
                     }
@@ -249,8 +278,10 @@ class TransferExecutor(
                             remoteFileId = document.remoteFileId,
                             remoteUniqueId = document.uniqueFileId,
                             state = BackupState.BACKED_UP,
-                            iconFileId = iconFileId
+                            iconFileId = iconFileId,
+                            isEncrypted = encrypt
                         )
+                        invalidateThumbnail(entity.id)
                         fileDao.setRemoteBase(entity.id, FileBase.of(manifest).toText())
                         if (transfer.type == TransferType.BACKUP) {
                             backupDao.upsertRecord(
@@ -273,13 +304,17 @@ class TransferExecutor(
                                     telegramClient.deleteMessages(chatId, listOf(stale))
                                 }
                             }
-                        releaseLocalCopy(transfer.type, entity, localPath, contentHash)
+                        releaseLocalCopy(transfer.type, activeEntity, localPath, contentHash)
                         transferDao.setCompleted(transfer.id, System.currentTimeMillis())
                         outcome = TransferOutcome.Completed
                     }
                 }
             }
             outcome
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: KeyUnavailableException) {
+            throw e
         } catch (e: TransferControlException) {
             fileDao.setBackupStateIfLocalOnly(
                 entity.id,
@@ -289,11 +324,12 @@ class TransferExecutor(
         } catch (e: TelegramException) {
             fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.FAILED)
             TransferOutcome.Failed(e.message, e.retryAfterSeconds)
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
             fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.FAILED)
             TransferOutcome.Failed(e.message ?: "Upload encountered an unexpected error.")
         } finally {
             stagingFile?.delete()
+            rawIconFile?.delete()
         }
     }
 
@@ -313,22 +349,7 @@ class TransferExecutor(
             .maxFileBytes
         val plainSize = source.length()
         val uploadSize = if (encrypt) streamCrypto.storedSize(plainSize) else plainSize
-        return FileParts.splits(uploadSize, limit)
-    }
-
-    private suspend fun paceUploadSpeed(
-        startedAtMs: Long,
-        transferredBytes: Long,
-        safeUploadSpeedKbps: Int
-    ) {
-        if (safeUploadSpeedKbps <= 0 || transferredBytes <= 0L) return
-        val maxBytesPerSecond = safeUploadSpeedKbps.toLong() * 1024L
-        val expectedElapsedMs = (transferredBytes * 1000L) / maxBytesPerSecond
-        val actualElapsedMs = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(1L)
-        val waitMs = (expectedElapsedMs - actualElapsedMs).coerceAtMost(1_500L)
-        if (waitMs > 25L) {
-            delay(waitMs.milliseconds)
-        }
+        return uploadSize >= FAST_MULTIPART_THRESHOLD_BYTES || FileParts.splits(uploadSize, limit)
     }
 
     private suspend fun uploadInParts(
@@ -341,10 +362,8 @@ class TransferExecutor(
         encrypt: Boolean,
         contentHash: String?,
         supersededMessageId: Long?,
-        previewPath: String?,
-        safeUploadSpeedKbps: Int
+        previewPath: String?
     ): TransferOutcome {
-        val startedAt = System.currentTimeMillis()
         val ticker = ProgressTicker()
         var baselineBytes: Long? = null
         var outcome: TransferOutcome =
@@ -352,19 +371,14 @@ class TransferExecutor(
 
         return try {
             partUploader.upload(entity, sourceFile, chatId, manifest, encrypt, previewPath)
+                .failWhenIdleOrControlled(transfer.id, messages.uploadStalled)
                 .collect { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
                         is PartUploadEvent.Progress -> {
                             val now = System.currentTimeMillis()
-                            val anchor = recordProgress(
+                            baselineBytes = recordProgress(
                                 transfer.id, ticker, baselineBytes, event.transferredBytes, now
-                            )
-                            baselineBytes = anchor
-                            paceUploadSpeed(
-                                startedAt,
-                                (event.transferredBytes - anchor).coerceAtLeast(0L),
-                                safeUploadSpeedKbps
                             )
                             checkControl(transfer.id)
                         }
@@ -386,7 +400,8 @@ class TransferExecutor(
                         is PartUploadEvent.Completed -> {
                             val first = event.parts.firstOrNull()
                                 ?: error("Upload finished with no parts")
-                            event.contentHash
+                            val resolvedHash = event.contentHash ?: contentHash
+                            resolvedHash
                                 ?.takeIf { it != entity.contentHash }
                                 ?.let { fileDao.setContentHash(entity.id, it) }
                             fileDao.setPartCount(entity.id, event.parts.size)
@@ -397,9 +412,11 @@ class TransferExecutor(
                                 remoteFileId = first.remoteFileId,
                                 remoteUniqueId = first.remoteUniqueId,
                                 state = BackupState.BACKED_UP,
-                                iconFileId = manifest.iconFileId
+                                iconFileId = manifest.iconFileId,
+                                isEncrypted = encrypt
                             )
-                            fileDao.setRemoteBase(entity.id, FileBase.of(manifest).toText())
+                            invalidateThumbnail(entity.id)
+                            fileDao.setRemoteBase(entity.id, FileBase.of(manifest.copy(contentHash = resolvedHash)).toText())
                             if (transfer.type == TransferType.BACKUP) {
                                 backupDao.upsertRecord(
                                     BackupRecordEntity(
@@ -408,7 +425,7 @@ class TransferExecutor(
                                         fileId = entity.id,
                                         sizeBytes = manifest.sizeBytes,
                                         modifiedAt = sourceFile.lastModified(),
-                                        contentHash = contentHash,
+                                        contentHash = resolvedHash,
                                         backedUpAt = System.currentTimeMillis(),
                                         chatId = first.chatId
                                     )
@@ -419,13 +436,17 @@ class TransferExecutor(
                                     telegramClient.deleteMessages(chatId, listOf(stale))
                                 }
                             }
-                            releaseLocalCopy(transfer.type, entity, localPath, contentHash)
+                            releaseLocalCopy(transfer.type, entity, localPath, resolvedHash)
                             transferDao.setCompleted(transfer.id, System.currentTimeMillis())
                             outcome = TransferOutcome.Completed
                         }
                     }
                 }
             outcome
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: KeyUnavailableException) {
+            throw e
         } catch (e: TransferControlException) {
             fileDao.setBackupStateIfLocalOnly(
                 entity.id,
@@ -436,7 +457,7 @@ class TransferExecutor(
         } catch (e: TelegramException) {
             fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.FAILED)
             TransferOutcome.Failed(e.message, e.retryAfterSeconds)
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
             fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.FAILED)
             TransferOutcome.Failed(e.message ?: "Upload encountered an unexpected error.")
         }
@@ -460,7 +481,7 @@ class TransferExecutor(
             var outcome: TransferOutcome =
                 TransferOutcome.Failed(messages.downloadEnded)
             telegramClient.downloadDocument(remoteFileId)
-                .failWhenIdle(messages.downloadStalled)
+                .failWhenIdleOrControlled(transfer.id, messages.downloadStalled)
                 .collect { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
@@ -478,10 +499,16 @@ class TransferExecutor(
                     }
                 }
             outcome
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: KeyUnavailableException) {
+            throw e
         } catch (e: TransferControlException) {
             if (e.paused) TransferOutcome.Paused else TransferOutcome.Canceled
         } catch (e: TelegramException) {
             TransferOutcome.Failed(e.message, e.retryAfterSeconds)
+        } catch (e: Exception) {
+            TransferOutcome.Failed(e.message ?: "Download encountered an unexpected error.")
         }
     }
 
@@ -496,7 +523,7 @@ class TransferExecutor(
 
         return try {
             partDownloader.download(entity.id, entity.isEncrypted)
-                .failWhenIdle(messages.downloadStalled)
+                .failWhenIdleOrControlled(transfer.id, messages.downloadStalled)
                 .collect { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
@@ -531,11 +558,17 @@ class TransferExecutor(
                     }
                 }
             outcome
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: KeyUnavailableException) {
+            throw e
         } catch (e: TransferControlException) {
             if (!e.paused) partDownloader.discardAssembly(entity.id)
             if (e.paused) TransferOutcome.Paused else TransferOutcome.Canceled
         } catch (e: TelegramException) {
             TransferOutcome.Failed(e.message, e.retryAfterSeconds)
+        } catch (e: Exception) {
+            TransferOutcome.Failed(e.message ?: "Download encountered an unexpected error.")
         }
     }
 
@@ -557,28 +590,42 @@ class TransferExecutor(
             null
         }
 
+        transferDao.setStage(transfer.id, TransferStage.SAVING, System.currentTimeMillis())
         val folderPath = folderPathResolver.pathOf(entity.folderId)
-        val savedPath = downloadWriter.write(
-            fileName = entity.name,
-            mimeType = entity.mimeType,
-            folderPath = folderPath
-        ) { output ->
-            source.inputStream().buffered().use { input ->
-                if (key != null) {
-                    streamCrypto.decryptStream(key, input, output)
-                } else {
-                    input.copyTo(output)
+        val savedPath = if (alreadyPlain && key == null) {
+            downloadWriter.moveFrom(
+                source = source,
+                fileName = entity.name,
+                mimeType = entity.mimeType,
+                folderPath = folderPath
+            )
+        } else {
+            downloadWriter.write(
+                fileName = entity.name,
+                mimeType = entity.mimeType,
+                folderPath = folderPath
+            ) { output ->
+                source.inputStream().buffered().use { input ->
+                    if (key != null) {
+                        streamCrypto.decryptStream(key, input, output)
+                    } else {
+                        input.copyTo(output)
+                    }
                 }
             }
-        } ?: return TransferOutcome.Failed(
-            if (entity.isEncrypted) {
-                messages.decryptionFailed
-            } else {
-                messages.saveFailed
-            }
-        )
+        } ?: run {
+            transferDao.setStage(transfer.id, null, System.currentTimeMillis())
+            return TransferOutcome.Failed(
+                if (entity.isEncrypted) {
+                    messages.decryptionFailed
+                } else {
+                    messages.saveFailed
+                }
+            )
+        }
 
         fileDao.setLocalPath(fileId, savedPath)
+        invalidateThumbnail(entity.id)
         transferDao.setCompleted(transfer.id, System.currentTimeMillis())
         return TransferOutcome.Completed
     }
@@ -641,12 +688,19 @@ class TransferExecutor(
         }
     }
 
+    private suspend fun invalidateThumbnail(fileId: String) {
+        thumbnailStore.invalidate(fileId)
+        thumbnailMemoryCache.remove(fileId)
+    }
+
     private fun stagingDir(): File =
         File(storagePaths.cacheDir, "staging").apply { mkdirs() }
 
     companion object {
+        private const val FAST_MULTIPART_THRESHOLD_BYTES = FileParts.PART_SIZE * 2
         private const val EAGER_HASH_LIMIT = 512L * 1024 * 1024
         private const val STALL_TIMEOUT_MS = 180_000L
+        private const val CONTROL_POLL_MS = 50L
         private const val STALL_CODE = 408
     }
 }

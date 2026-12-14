@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -13,13 +12,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.novo.drive.presentation.components.craft.CraftCard
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
+import com.novo.drive.presentation.theme.KunjoTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -44,59 +47,47 @@ fun FolderActionBottomSheet(
         dragHandle = null,
         modifier = modifier
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                .background(
-                    brush = Brush.verticalGradient(
-                        listOf(Color(0xFF151D2C).copy(alpha = 0.95f), Color(0xFF0A0F1A).copy(alpha = 0.98f))
-                    )
-                )
-                .border(
-                    width = 1.2.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.04f))
-                    ),
-                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
-                )
-                .padding(24.dp)
+        CraftCard(
+            shape = CraftShapes.Sheet,
+            containerColor = KunjoTheme.palette.surfaceColor,
+            borderColor = KunjoTheme.palette.surfaceBorder,
+            contentPadding = PaddingValues(CraftSpacing.Xl)
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(CraftSpacing.ItemGap)
             ) {
                 // Drag handle pill
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .width(42.dp)
-                        .height(4.dp)
+                        .width(44.dp)
+                        .height(CraftSpacing.Xxs)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.25f))
+                        .background(MaterialTheme.colorScheme.outlineVariant)
                 )
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(CraftSpacing.Xxs))
 
                 // Header Info: Folder Icon + Title + Metadata Subtitle (Photo 3)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(CraftSpacing.ItemGap)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF00E5FF).copy(alpha = 0.14f))
-                            .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                            .size(48.dp)
+                            .clip(CraftShapes.Card)
+                            .background(KunjoTheme.palette.accentPrimary.copy(alpha = 0.14f))
+                            .border(CraftSizes.Hairline, KunjoTheme.palette.accentPrimary.copy(alpha = 0.35f), CraftShapes.Card),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Folder,
                             contentDescription = null,
-                            tint = Color(0xFF00E5FF),
-                            modifier = Modifier.size(26.dp)
+                            tint = KunjoTheme.palette.accentPrimary,
+                            modifier = Modifier.size(CraftSizes.IconLg)
                         )
                     }
 
@@ -107,7 +98,7 @@ fun FolderActionBottomSheet(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(CraftSpacing.Xxs))
                         Text(
                             text = subtitle,
                             fontSize = 12.sp,
@@ -118,8 +109,8 @@ fun FolderActionBottomSheet(
 
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
-                    thickness = 1.dp,
-                    modifier = Modifier.padding(vertical = 4.dp)
+                    thickness = CraftSizes.Hairline,
+                    modifier = Modifier.padding(vertical = CraftSpacing.Xxs)
                 )
 
                 // Actions List
@@ -160,17 +151,18 @@ private fun ActionItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = CraftSizes.MinTouchTarget)
+            .clip(CraftShapes.CardCompact)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.ItemGap),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(CraftSpacing.ItemGap)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(CraftSizes.IconMd)
         )
         Text(
             text = label,

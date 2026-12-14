@@ -24,6 +24,9 @@ interface FolderTombstoneDao {
     @Query("DELETE FROM folder_tombstones WHERE chatId IS :chatId AND id NOT IN (:keep)")
     suspend fun deleteExcept(chatId: Long?, keep: List<String>)
 
+    @Query("DELETE FROM folder_tombstones WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
+
     @Query("DELETE FROM folder_tombstones WHERE deletedAt < :threshold")
     suspend fun deleteOlderThan(threshold: Long)
 }

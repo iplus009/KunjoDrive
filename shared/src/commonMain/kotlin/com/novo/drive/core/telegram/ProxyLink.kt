@@ -59,7 +59,8 @@ object ProxyLink {
     const val MIN_PORT = 1
     const val MAX_PORT = 65535
 
-    private fun urlDecode(value: String): String = buildString {
+    private fun urlDecode(value: String): String {
+        val out = ArrayList<Byte>(value.length)
         var index = 0
         while (index < value.length) {
             val char = value[index]
@@ -70,15 +71,20 @@ object ProxyLink {
             }
             val decoded = hex?.toIntOrNull(16)
             when {
-                char == '+' -> append(' ')
+                char == '+' -> out.add(' '.code.toByte())
                 decoded != null -> {
-                    append(decoded.toChar())
+                    out.add(decoded.toByte())
                     index += 2
                 }
 
-                else -> append(char)
+                else -> {
+                    val encoded = char.toString().encodeToByteArray()
+                    for (b in encoded) out.add(b)
+                }
             }
             index++
         }
+        val result = ByteArray(out.size) { out[it] }
+        return result.decodeToString()
     }
 }

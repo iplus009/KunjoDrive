@@ -8,6 +8,7 @@ import com.novo.drive.domain.model.DriveChannel
 import com.novo.drive.domain.model.DriveFile
 import com.novo.drive.domain.model.DriveFolder
 import com.novo.drive.domain.model.StorageSlice
+import com.novo.drive.domain.model.TransferTask
 
 data class HomeUiState(
     val loading: Boolean = true,
@@ -31,6 +32,7 @@ data class HomeUiState(
     val rebuilding: Boolean = false,
     val appLockEnabled: Boolean = false,
     val activeTransferCount: Int = 0,
+    val activeTransfers: List<TransferTask> = emptyList(),
     val offlineBytes: Long = 0,
     val backupHold: BackupHold? = null,
     val activeChannel: DriveChannel? = null,

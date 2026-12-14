@@ -53,6 +53,8 @@ import com.novo.drive.resources.Res
 import com.novo.drive.resources.preview_page_number
 import com.novo.drive.resources.preview_pdf_open_failed
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -73,22 +75,34 @@ fun PdfPreview(path: String, modifier: Modifier = Modifier) {
     var viewport by remember(path) { mutableStateOf(IntSize.Zero) }
     val rendererState = remember(path) { mutableStateOf<PdfRenderer?>(null) }
     val renderMutex = remember(path) { Mutex() }
+    val rendererClosed = remember(path) { AtomicBoolean(false) }
     val error = remember(path) { mutableStateOf<String?>(null) }
 
     val openFailedMessage = stringResource(Res.string.preview_pdf_open_failed)
     DisposableEffect(path) {
+        var openedDescriptor: ParcelFileDescriptor? = null
         try {
-            val descriptor = ParcelFileDescriptor.open(
+            openedDescriptor = ParcelFileDescriptor.open(
                 File(path),
                 ParcelFileDescriptor.MODE_READ_ONLY
             )
-            rendererState.value = PdfRenderer(descriptor)
+            rendererState.value = PdfRenderer(openedDescriptor)
+            openedDescriptor = null
         } catch (_: Exception) {
+            runCatching { openedDescriptor?.close() }
             error.value = openFailedMessage
         }
         onDispose {
-            runCatching { rendererState.value?.close() }
+            rendererClosed.set(true)
+            val toClose = rendererState.value
             rendererState.value = null
+            if (toClose != null) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    renderMutex.withLock {
+                        runCatching { toClose.close() }
+                    }
+                }
+            }
         }
     }
 
@@ -163,6 +177,7 @@ fun PdfPreview(path: String, modifier: Modifier = Modifier) {
                 PdfPage(
                     renderer = renderer,
                     renderMutex = renderMutex,
+                    rendererClosed = rendererClosed,
                     pageIndex = pageIndex,
                     onJumpToPage = { target ->
                         scope.launch { listState.animateScrollToItem(target) }
@@ -177,6 +192,7 @@ fun PdfPreview(path: String, modifier: Modifier = Modifier) {
 private fun PdfPage(
     renderer: PdfRenderer,
     renderMutex: Mutex,
+    rendererClosed: AtomicBoolean,
     pageIndex: Int,
     onJumpToPage: (Int) -> Unit
 ) {
@@ -184,8 +200,10 @@ private fun PdfPage(
     val rendered by produceState<RenderedPage?>(initialValue = null, renderer, pageIndex) {
         value = withContext(Dispatchers.IO) {
             renderMutex.withLock {
+                if (rendererClosed.get()) return@withLock null
                 runCatching {
                     renderer.openPage(pageIndex).use { page ->
+                        if (page.width <= 0 || page.height <= 0) return@use null
                         val scale = TARGET_WIDTH.toFloat() / page.width
                         val bitmap = createBitmap(
                             TARGET_WIDTH,
@@ -232,7 +250,7 @@ private fun PdfPage(
                         height = maxHeight * (link.bottom - link.top)
                     )
                     .clickable(role = Role.Button) {
-                        link.uri?.let { uriHandler.openUri(it) }
+                        link.uri?.let { runCatching { uriHandler.openUri(it) } }
                             ?: link.targetPage?.let(onJumpToPage)
                     }
                     .semantics { linkLabel?.let { contentDescription = it } }

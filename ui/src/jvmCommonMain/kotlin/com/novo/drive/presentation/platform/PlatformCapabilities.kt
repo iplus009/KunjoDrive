@@ -15,6 +15,10 @@ interface PlatformCapabilities {
     val supportsScreenCaptureBlocking: Boolean
 
     val supportsDynamicColor: Boolean
+
+    val supportsCameraQrScanner: Boolean
+
+    val supportsHardwareEqualizer: Boolean
 }
 
 val LocalPlatformCapabilities = staticCompositionLocalOf<PlatformCapabilities> {

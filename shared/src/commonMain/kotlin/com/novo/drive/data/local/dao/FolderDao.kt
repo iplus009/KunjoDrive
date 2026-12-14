@@ -20,11 +20,17 @@ interface FolderDao {
     @Query("UPDATE folders SET pendingPublish = 1")
     suspend fun markPendingPublish()
 
-    @Query("UPDATE folders SET pendingPublish = 0")
-    suspend fun clearPendingPublish()
+    @Query("UPDATE folders SET pendingPublish = 1 WHERE chatId IS :chatId")
+    suspend fun markPendingPublish(chatId: Long?)
+
+    @Query("UPDATE folders SET pendingPublish = 0 WHERE pendingPublish = 1 AND chatId IS :chatId")
+    suspend fun clearPendingPublish(chatId: Long)
 
     @Query("SELECT COUNT(*) FROM folders WHERE pendingPublish = 1")
     suspend fun pendingPublishCount(): Int
+
+    @Query("SELECT COUNT(*) FROM folders WHERE pendingPublish = 1 AND chatId IS :chatId")
+    suspend fun pendingPublishCount(chatId: Long?): Int
 
     @Query("UPDATE folders SET parentId = :to, changedAt = :changedAt WHERE parentId = :from")
     suspend fun reparentChildren(from: String, to: String, changedAt: Long)
@@ -230,8 +236,16 @@ interface FolderDao {
     suspend fun moveToTrash(id: String, trashedAt: Long)
 
     @Query(
-        """UPDATE folders SET parentId = preTrashParentId, trashedAt = NULL, preTrashParentId = NULL,
-                  changedAt = :changedAt
+        """UPDATE folders
+           SET parentId = CASE
+                   WHEN preTrashParentId IS NOT NULL
+                        AND EXISTS(SELECT 1 FROM folders AS parent WHERE parent.id = folders.preTrashParentId)
+                   THEN preTrashParentId
+                   ELSE NULL
+               END,
+               trashedAt = NULL,
+               preTrashParentId = NULL,
+               changedAt = :changedAt
            WHERE id = :id"""
     )
     suspend fun restoreFromTrash(id: String, changedAt: Long)

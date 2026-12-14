@@ -1,7 +1,7 @@
 package com.novo.drive.presentation.components
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -16,10 +16,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.theme.IplusTheme
 import org.jetbrains.compose.resources.stringResource
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_cancel
 import com.novo.drive.resources.common_name
@@ -34,22 +35,19 @@ fun RenameDialog(
     onDismiss: () -> Unit
 ) {
     var value by rememberSaveable(initialValue) { mutableStateOf(initialValue) }
-    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
+    val palette = IplusTheme.palette
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color.Transparent,
+        shape = CraftShapes.Sheet,
+        containerColor = palette.surfaceColor,
         modifier = Modifier
             .padding(16.dp)
-            .liquidGlassBackground(
-                shape = RoundedCornerShape(22.dp),
-                tintAlpha = if (isDark) 0.85f else 0.95f,
-                borderAlpha = 0.40f
-            ),
+            .border(CraftSizes.Hairline, palette.surfaceBorder, CraftShapes.Sheet),
         title = {
             Text(
                 title,
-                color = if (isDark) Color.White else Color(0xFF0F172A)
+                color = MaterialTheme.colorScheme.onSurface
             )
         },
         text = {

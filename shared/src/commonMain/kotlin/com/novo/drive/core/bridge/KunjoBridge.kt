@@ -32,7 +32,8 @@ interface MediaBridge {
     val repeatMode: StateFlow<Int> // 0: off, 1: all, 2: one
     val playbackSpeed: StateFlow<Float>
     val queue: StateFlow<List<AudioTrackItem>>
-    
+    val sleepTimerRemainingMs: StateFlow<Long>
+
     fun playAudio(fileId: String, title: String, artist: String? = null, streamUri: String? = null)
     fun playQueue(items: List<AudioTrackItem>, startIndex: Int = 0)
     fun pauseAudio()
@@ -47,6 +48,7 @@ interface MediaBridge {
     fun setPlaybackVolume(volume: Float) {}
     fun applyEqualizerPreset(presetIndex: Int) {}
     fun setPlaybackSpeed(speed: Float) {}
+    fun setSleepTimer(minutes: Int) {}
     fun hideMiniPlayer()
 }
 
@@ -55,7 +57,8 @@ data class AudioTrackItem(
     val title: String,
     val artist: String? = null,
     val sizeBytes: Long = 0L,
-    val mimeType: String? = null
+    val mimeType: String? = null,
+    val streamUri: String? = null
 )
 
 data class AudioPlaybackState(
@@ -66,8 +69,42 @@ data class AudioPlaybackState(
     val currentPositionMs: Long,
     val isPlaying: Boolean,
     val streamUri: String? = null,
-    val sizeBytes: Long = 0L
-)
+    val sizeBytes: Long = 0L,
+    val album: String? = null,
+    val artworkBytes: ByteArray? = null,
+    val errorMessage: String? = null
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AudioPlaybackState) return false
+        return fileId == other.fileId &&
+            title == other.title &&
+            artist == other.artist &&
+            durationMs == other.durationMs &&
+            currentPositionMs == other.currentPositionMs &&
+            isPlaying == other.isPlaying &&
+            streamUri == other.streamUri &&
+            sizeBytes == other.sizeBytes &&
+            album == other.album &&
+            artworkBytes.contentEquals(other.artworkBytes) &&
+            errorMessage == other.errorMessage
+    }
+
+    override fun hashCode(): Int {
+        var result = fileId.hashCode()
+        result = 31 * result + title.hashCode()
+        result = 31 * result + (artist?.hashCode() ?: 0)
+        result = 31 * result + durationMs.hashCode()
+        result = 31 * result + currentPositionMs.hashCode()
+        result = 31 * result + isPlaying.hashCode()
+        result = 31 * result + (streamUri?.hashCode() ?: 0)
+        result = 31 * result + sizeBytes.hashCode()
+        result = 31 * result + (album?.hashCode() ?: 0)
+        result = 31 * result + (artworkBytes?.contentHashCode() ?: 0)
+        result = 31 * result + (errorMessage?.hashCode() ?: 0)
+        return result
+    }
+}
 
 interface SecurityBridge {
     val isVaultLocked: StateFlow<Boolean>

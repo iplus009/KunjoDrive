@@ -13,11 +13,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.theme.IplusTheme
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -32,6 +35,7 @@ fun ActionMenu(
     modifier: Modifier = Modifier
 ) {
     val stack = remember { mutableStateListOf<MenuAction>() }
+    val palette = IplusTheme.palette
 
     // Reset after the dismiss animation, so the menu does not visibly rewind.
     LaunchedEffect(expanded) {
@@ -47,7 +51,10 @@ fun ActionMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         offset = EDGE_INSET,
-        modifier = modifier.liquidGlassBackground(shape = MaterialTheme.shapes.extraLarge, tintAlpha = 0.85f, borderAlpha = 0.40f)
+        shape = CraftShapes.Card,
+        containerColor = palette.surfaceColor,
+        border = BorderStroke(CraftSizes.Hairline, palette.surfaceBorder),
+        modifier = modifier
     ) {
         if (parent != null) {
             DropdownMenuItem(

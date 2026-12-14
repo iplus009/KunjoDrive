@@ -1,12 +1,22 @@
 package com.novo.drive.domain.repository
 
 import com.novo.drive.core.common.AppResult
+import com.novo.drive.domain.model.ChannelMergeProgress
 import com.novo.drive.domain.model.DriveChannel
+import com.novo.drive.domain.model.PendingChannelMerge
 import kotlinx.coroutines.flow.Flow
 
 interface ChannelRepository {
 
     fun observeChannels(): Flow<List<DriveChannel>>
+
+    fun observePendingMerges(): Flow<List<PendingChannelMerge>>
+
+    fun mergeChannel(
+        sourceChatId: Long,
+        targetChatId: Long,
+        deleteSourceAfterMerge: Boolean = false
+    ): Flow<ChannelMergeProgress>
 
     suspend fun refresh(): AppResult<List<DriveChannel>>
 

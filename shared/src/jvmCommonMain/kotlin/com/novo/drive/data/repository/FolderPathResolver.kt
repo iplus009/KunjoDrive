@@ -57,7 +57,8 @@ class FolderPathResolver(
         path: String,
         leafId: String? = null,
         startParentId: String? = null,
-        chatId: Long? = null
+        chatId: Long? = null,
+        markDirty: Boolean = leafId == null
     ): String? {
         if (path.isBlank()) return startParentId
         val owner = chatId ?: activeChannel.id()
@@ -66,24 +67,30 @@ class FolderPathResolver(
                 tombstoneDao.idIfDeleted(it) == null && folderDao.byId(it) == null
             }
             var parentId: String? = startParentId
+            var createdAny = false
             val segments = path.split('/').filter { it.isNotBlank() }.take(MAX_DEPTH)
             for ((index, segment) in segments.withIndex()) {
                 val existing = folderDao.childrenOf(parentId, owner)
                     .firstOrNull { it.name.equals(segment, ignoreCase = true) }
                 parentId = existing?.id ?: run {
                     val now = System.currentTimeMillis()
+                    val isReconstructedLeaf = reusableLeafId != null && index == segments.lastIndex
                     val folder = FolderEntity(
-                        id = reusableLeafId.takeIf { index == segments.lastIndex }
-                            ?: UUID.randomUUID().toString(),
+                        id = if (isReconstructedLeaf) reusableLeafId else UUID.randomUUID().toString(),
                         chatId = owner,
                         parentId = parentId,
                         name = segment,
                         createdAt = now,
-                        modifiedAt = now
+                        modifiedAt = now,
+                        changedAt = if (isReconstructedLeaf || !markDirty) 0L else now
                     )
                     folderDao.upsert(folder)
+                    createdAny = true
                     folder.id
                 }
+            }
+            if (createdAny && markDirty) {
+                folderDao.markPendingPublish(owner)
             }
             parentId
         }

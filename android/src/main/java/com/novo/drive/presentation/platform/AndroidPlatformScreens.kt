@@ -8,13 +8,11 @@ object AndroidPlatformScreens : PlatformScreens {
     @Composable
     override fun Preview(
         onBack: () -> Unit,
-        onEditNote: (String, String) -> Unit,
-        onShareToDewanGram: ((String) -> Unit)?
+        onEditNote: (String, String) -> Unit
     ) {
         PreviewScreen(
             onBack = onBack,
-            onEditNote = onEditNote,
-            onShareToDewanGram = onShareToDewanGram
+            onEditNote = onEditNote
         )
     }
 }

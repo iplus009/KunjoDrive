@@ -78,13 +78,15 @@ class PublishOutboxDrainer(
         repeat(MAX_FOLDER_PUSHES) {
             if (folderDao.pendingPublishCount() == 0) return true
             val before = folderSnapshot()
-            val pushed = runCatching { folderStateSynchronizer.push() }
+            val pushedChatId = runCatching { folderStateSynchronizer.push() }
                 .onFailure { SafeLog.w(TAG, "Folder state push failed", it) }
-                .isSuccess
-            if (!pushed) return false
+                .getOrNull() ?: return false
             database.inImmediateTransaction {
-                if (folderSnapshot() == before) folderDao.clearPendingPublish()
+                if (folderSnapshot(pushedChatId) == before.forChat(pushedChatId)) {
+                    folderDao.clearPendingPublish(pushedChatId)
+                }
             }
+            if (folderDao.pendingPublishCount(pushedChatId) == 0) return true
         }
         return folderDao.pendingPublishCount() == 0
     }
@@ -121,10 +123,23 @@ class PublishOutboxDrainer(
         }
     }
 
-    private suspend fun folderSnapshot() = Pair(
-        folderDao.allFoldersAnyOwner().map { it.copy(pendingPublish = false) }.sortedBy { it.id },
-        tombstoneDao.all().sortedBy { it.id }
-    )
+    private data class FolderStateSnapshot(
+        val folders: List<com.novo.drive.data.local.entity.FolderEntity>,
+        val tombstones: List<com.novo.drive.data.local.entity.FolderTombstoneEntity>
+    ) {
+        fun forChat(chatId: Long): FolderStateSnapshot = FolderStateSnapshot(
+            folders = folders.filter { it.chatId == chatId },
+            tombstones = tombstones.filter { it.chatId == chatId }
+        )
+    }
+
+    private suspend fun folderSnapshot(chatId: Long? = null): FolderStateSnapshot {
+        val full = FolderStateSnapshot(
+            folders = folderDao.allFoldersAnyOwner().map { it.copy(pendingPublish = false) }.sortedBy { it.id },
+            tombstones = tombstoneDao.all().sortedBy { it.id }
+        )
+        return if (chatId == null) full else full.forChat(chatId)
+    }
 
     /**
      * Deleting a message that is already gone is accepted, so replaying after a crash costs
@@ -141,28 +156,39 @@ class PublishOutboxDrainer(
                 try {
                     telegramClient.deleteMessages(chatId, messageIds)
                 } catch (e: TelegramException) {
-                    if (e.code !in PERMANENT_CODES) {
-                        SafeLog.w(TAG, "Replaying ${messageIds.size} deletes failed", e)
+                    if (!isPermanentCode(e.code)) {
+                        SafeLog.w(TAG, "Replaying ${messageIds.size} deletes failed (transient code=${e.code})", e)
                         return false
                     }
                     SafeLog.w(TAG, "Dropping unrepeatable delete: ${e.message}")
                 }
-                fileDao.deleteByIds(pending.map { it.fileId })
+                val deletedIds = pending.map { it.fileId }.distinct()
+                fileDao.deleteByIds(deletedIds)
+                if (deletedIds.isNotEmpty()) {
+                    database.backupDao().deleteRecordsForFiles(deletedIds)
+                    database.filePartDao().deleteFor(deletedIds)
+                    val thumbs = database.thumbnailDao()
+                    deletedIds.forEach { thumbs.delete(it) }
+                }
                 pendingDeleteDao.clear(chatId, messageIds)
             }
         }
     }
 
-    /** A rejected edit never succeeds on retry, unlike a rate limit or an outage. */
     private fun isPermanent(error: AppError): Boolean =
-        error is AppError.TelegramError && error.code in PERMANENT_CODES
+        error is AppError.TelegramError && isPermanentCode(error.code)
 
-    private companion object {
-        const val TAG = "PublishOutbox"
-        const val BATCH_SIZE = 100
-        const val INLINE_WAIT_LIMIT = 900
-        const val WAIT_TICK_SECONDS = 15
-        const val MAX_FOLDER_PUSHES = 3
-        val PERMANENT_CODES = 400..499
+    companion object {
+        private const val TAG = "PublishOutbox"
+        private const val BATCH_SIZE = 100
+        private const val INLINE_WAIT_LIMIT = 900
+        private const val WAIT_TICK_SECONDS = 15
+        private const val MAX_FOLDER_PUSHES = 3
+        private val PERMANENT_CODES = 400..499
+        private val RETRYABLE_4XX_CODES = setOf(401, 408, 429)
+
+        /** A rejected edit never succeeds on retry, unlike a rate limit (429), timeout (408), auth error (401), or outage. */
+        internal fun isPermanentCode(code: Int): Boolean =
+            code in PERMANENT_CODES && code !in RETRYABLE_4XX_CODES
     }
 }

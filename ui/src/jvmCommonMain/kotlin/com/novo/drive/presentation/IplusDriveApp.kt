@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,7 +42,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -49,9 +52,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,17 +83,21 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.window.core.layout.WindowSizeClass
+import com.novo.drive.core.bridge.KunjoBridge
 import com.novo.drive.core.common.NotificationDestinations
 import com.novo.drive.core.files.PendingShare
+import com.novo.drive.core.files.ShareLinkPayload
 import com.novo.drive.domain.model.AppLanguage
 import com.novo.drive.domain.model.AppTheme
 import com.novo.drive.presentation.applock.LockScreen
+import com.novo.drive.presentation.components.IncomingShareDownloadDialog
 import com.novo.drive.presentation.components.LoadingState
 import com.novo.drive.presentation.components.LocalCompactLayout
 import com.novo.drive.presentation.components.SessionBrokenDialog
 import com.novo.drive.presentation.components.UpdateDialog
 import com.novo.drive.presentation.components.glass.OpticalChromeBackdropHost
 import com.novo.drive.presentation.components.glass.OpticalGlassBackdropHost
+import com.novo.drive.presentation.music.IplusMiniPlayer
 import com.novo.drive.presentation.navigation.AppNavHost
 import com.novo.drive.presentation.navigation.BottomBarHeight
 import com.novo.drive.presentation.navigation.LocalBottomBarHeight
@@ -106,6 +115,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -113,6 +123,8 @@ fun IplusDriveApp(
     pendingShare: PendingShare,
     notificationDestination: String? = null,
     onDestinationHandled: () -> Unit = {},
+    incomingShareLink: ShareLinkPayload? = null,
+    onIncomingShareLinkHandled: () -> Unit = {},
     viewModel: AppViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -175,9 +187,8 @@ fun IplusDriveApp(
             (LocalLocaleList as ProvidableCompositionLocal<LocaleList>) provides targetLocaleList,
             LocalCompactLayout provides state.compactLayout
         ) {
+            var showSplash by rememberSaveable { mutableStateOf(true) }
             AppContentRoot(key = localeKey) {
-                var showSplash by remember { mutableStateOf(true) }
-
             when {
                 showSplash -> IplusSplashScreen(
                     onSplashFinished = { showSplash = false }
@@ -208,6 +219,12 @@ fun IplusDriveApp(
                     onDismiss = viewModel::dismissUpdate
                 )
             }
+            incomingShareLink?.takeIf { !showSplash && !state.loading && !state.locked }?.let { payload ->
+                IncomingShareDownloadDialog(
+                    payload = payload,
+                    onDismiss = onIncomingShareLinkHandled
+                )
+            }
             }
         }
     }
@@ -220,12 +237,10 @@ private fun AppContentRoot(
 ) {
     // Recreate the whole content subtree when the language changes so every
     // stringResource / bilingual call site re-resolves with the new locale.
-    // The `key` parameter makes Compose treat AppContentRoot as a new,
-    // distinct composable when the language changes, disposing all the
-    // `remember` state in the content slot and re-running it fresh.
-    val _key = key
-    Box(modifier = Modifier.fillMaxSize()) {
-        content()
+    key(key) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            content()
+        }
     }
 }
 
@@ -292,17 +307,19 @@ private fun MainScaffold(
                 Route.NoteEditor(sharedText = pendingShare.text.value)
             )
             target == NotificationDestinations.UPDATE -> onUpdateRequested()
-            target.startsWith(NotificationDestinations.DEWAN_JOIN_PREFIX) -> {
-                val rawJoin = target.removePrefix(NotificationDestinations.DEWAN_JOIN_PREFIX)
-                pendingShare.offerText("__dewan_join__$rawJoin")
-                navController.navigate(Route.DewanGram)
-            }
             else -> Unit
         }
         onDestinationHandled()
     }
 
     val palette = IplusTheme.palette
+    val kunjoBridge = koinInject<KunjoBridge>()
+    val showMiniPlayerHost = currentDestination?.let { dest ->
+        !dest.hasRoute(Route.MusicPlayer::class) &&
+            !dest.hasRoute(Route.Onboarding::class) &&
+            !dest.hasRoute(Route.Preview::class) &&
+            !dest.hasRoute(Route.Cinema::class)
+    } ?: false
 
     OpticalGlassBackdropHost(
         modifier = Modifier.fillMaxSize(),
@@ -311,38 +328,16 @@ private fun MainScaffold(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(palette.backgroundBrush)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(360.dp)
-                        .offset(x = (-90).dp, y = (-70).dp)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(palette.accentPrimary.copy(alpha = 0.16f), Color.Transparent)
-                            ),
-                            shape = CircleShape
-                        )
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(340.dp)
-                        .offset(x = 80.dp, y = 70.dp)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(palette.accentSecondary.copy(alpha = 0.14f), Color.Transparent)
-                            ),
-                            shape = CircleShape
-                        )
-                )
-            }
+            )
         }
     ) {
-        if (useRail && isTopLevel) {
-            Row(modifier = Modifier.fillMaxSize()) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (useRail && isTopLevel) {
                 NavigationRail(
-                    containerColor = palette.surfaceColor.copy(alpha = 0.85f)
+                    containerColor = palette.surfaceColor,
+                    contentColor = MaterialTheme.colorScheme.onSurface
                 ) {
+                    Spacer(Modifier.height(12.dp))
                     TopLevelDestination.entries.forEach { destination ->
                         val selected =
                             currentDestination?.hasRoute(destination.route::class) == true
@@ -352,34 +347,55 @@ private fun MainScaffold(
                             icon = {
                                 Icon(
                                     if (selected) destination.selectedIcon else destination.icon,
-                                    contentDescription = stringResource(destination.labelRes),
-                                    tint = if (selected) palette.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    contentDescription = stringResource(destination.labelRes)
                                 )
                             },
-                            label = { Text(stringResource(destination.labelRes)) }
+                            label = {
+                                Text(
+                                    text = stringResource(destination.labelRes),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    )
+                                )
+                            },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = palette.accentPrimary,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                indicatorColor = palette.accentPrimary.copy(alpha = 0.14f)
+                            )
                         )
                     }
                 }
-                AppNavHost(
-                    navController = navController,
-                    startDestination = startDestination,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .consumeWindowInsets(WindowInsets.systemBars.only(WindowInsetsSides.Start)),
-                    verticalTabMotion = true
+                VerticalDivider(
+                    thickness = 1.dp,
+                    color = palette.surfaceBorder
                 )
             }
-        } else {
             OpticalChromeBackdropHost(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
                 pageContent = {
                     CompositionLocalProvider(
-                        LocalBottomBarHeight provides BottomBarHeight
+                        LocalBottomBarHeight provides if (useRail) 0.dp else BottomBarHeight
                     ) {
                         AppNavHost(
                             navController = navController,
                             startDestination = startDestination,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (useRail && isTopLevel) {
+                                        Modifier.consumeWindowInsets(
+                                            WindowInsets.systemBars.only(WindowInsetsSides.Start)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            verticalTabMotion = useRail
                         )
                     }
                 },
@@ -392,15 +408,13 @@ private fun MainScaffold(
                     LaunchedEffect(topLevelIndex) {
                         if (topLevelIndex >= 0) selectedNavIndex = topLevelIndex
                     }
-                    AnimatedVisibility(
-                        visible = isTopLevel,
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !useRail && isTopLevel,
                         enter = fadeIn(tween(BAR_SLIDE_MS)),
                         exit = fadeOut(tween(BAR_SLIDE_MS)),
                         modifier = Modifier.align(Alignment.BottomCenter)
                     ) {
-                        val barPalette = IplusTheme.palette
-                        val isLight = barPalette.theme == AppTheme.LIGHT
-                        val scrimBg = if (isLight) Color(0xFFF8FAFC) else barPalette.backgroundColor
+                        val scrimBg = IplusTheme.palette.backgroundColor
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -417,8 +431,8 @@ private fun MainScaffold(
                                 )
                         )
                     }
-                    AnimatedVisibility(
-                        visible = isTopLevel,
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !useRail && isTopLevel,
                         enter = slideInVertically(barSlideSpec()) { height -> height } +
                                 fadeIn(tween(BAR_SLIDE_MS)),
                         exit = slideOutVertically(barSlideSpec()) { height -> height } +
@@ -432,6 +446,17 @@ private fun MainScaffold(
                             onSlotMeasured = { index, slot ->
                                 if (navSlots[index] != slot) navSlots = navSlots + (index to slot)
                             }
+                        )
+                    }
+                    if (showMiniPlayerHost) {
+                        val bottomNavOffset = if (!useRail && isTopLevel) BottomBarHeight else 8.dp
+                        IplusMiniPlayer(
+                            bridge = kunjoBridge,
+                            onOpenStudio = { navController.navigateOnce(Route.MusicPlayer()) },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .padding(bottom = bottomNavOffset)
                         )
                     }
                 }
@@ -464,24 +489,23 @@ private fun FloatingNavigationBar(
     )
 
     val palette = IplusTheme.palette
-    val isLight = palette.theme == AppTheme.LIGHT
-    val barBgColor = if (isLight) Color(0xFFF1F5F9) else Color(0xFF0F1523)
+    val pillColor = palette.accentPrimary.copy(alpha = 0.14f)
 
     Box(
         modifier = Modifier
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = BAR_MARGIN, vertical = BAR_MARGIN)
             .shadow(
-                elevation = 8.dp,
+                elevation = 4.dp,
                 shape = RoundedCornerShape(BAR_CORNER),
-                ambientColor = Color.Black.copy(alpha = 0.25f),
-                spotColor = Color.Black.copy(alpha = 0.35f)
+                ambientColor = Color.Black.copy(alpha = 0.12f),
+                spotColor = Color.Black.copy(alpha = 0.16f)
             )
             .clip(RoundedCornerShape(BAR_CORNER))
-            .background(barBgColor.copy(alpha = 0.94f))
+            .background(palette.surfaceColor.copy(alpha = 0.96f))
             .border(
                 width = 1.dp,
-                color = if (isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.12f),
+                color = palette.surfaceBorder,
                 shape = RoundedCornerShape(BAR_CORNER)
             )
     ) {
@@ -498,12 +522,10 @@ private fun FloatingNavigationBar(
                         .width(pillWidth)
                         .height(PILL_HEIGHT)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            if (isLight) Color.White else Color(0xFF1E2638)
-                        )
+                        .background(pillColor)
                         .border(
                             width = 1.dp,
-                            color = if (isLight) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.15f),
+                            color = palette.accentPrimary.copy(alpha = 0.24f),
                             shape = RoundedCornerShape(22.dp)
                         )
                 )
@@ -539,14 +561,22 @@ private fun NavigationPillItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
+    val palette = IplusTheme.palette
     val contentColor by animateColorAsState(
         targetValue = if (selected) {
-            if (isDark) Color.White else Color(0xFF0F172A)
+            palette.accentPrimary
         } else {
-            if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+            MaterialTheme.colorScheme.onSurfaceVariant
         },
         label = "navItemColor"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "navItemLabelColor"
     )
     Row(
         modifier = modifier
@@ -572,9 +602,9 @@ private fun NavigationPillItem(
                 Text(
                     text = stringResource(destination.labelRes),
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold
                     ),
-                    color = contentColor,
+                    color = labelColor,
                     maxLines = 1
                 )
             }

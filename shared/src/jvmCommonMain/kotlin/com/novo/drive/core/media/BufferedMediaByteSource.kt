@@ -2,9 +2,12 @@ package com.novo.drive.core.media
 
 class BufferedMediaByteSource(
     private val source: MediaByteSource,
-    private val chunkSize: Int = DEFAULT_CHUNK_SIZE
+    private val chunkSize: Int = DEFAULT_CHUNK_SIZE,
+    private val initialChunkSize: Int = INITIAL_CHUNK_SIZE
 ) : MediaByteSource {
 
+    private val minChunkSize: Int = minOf(initialChunkSize, chunkSize).coerceAtLeast(1)
+    private var currentChunkSize: Int = minChunkSize
     private var buffer = ByteArray(0)
     private var bufferStart = -1L
     private var knownSize: Long? = null
@@ -27,7 +30,8 @@ class BufferedMediaByteSource(
             val totalSize = knownSize ?: runCatching { source.size() }.getOrNull()?.also { knownSize = it }
             while (remaining > 0) {
                 if (totalSize != null && cursor >= totalSize) break
-                val nextChunk = source.read(cursor, maxOf(remaining, chunkSize))
+                scaleUpChunkSize()
+                val nextChunk = source.read(cursor, maxOf(remaining, currentChunkSize))
                 if (nextChunk.isEmpty()) break
                 buffer = nextChunk
                 bufferStart = cursor
@@ -38,11 +42,22 @@ class BufferedMediaByteSource(
             }
             return out.toByteArray()
         }
-        val chunk = source.read(position, maxOf(count, chunkSize))
+        val isSequential = bufferStart >= 0L && position == bufferStart + buffer.size
+        if (isSequential) {
+            scaleUpChunkSize()
+        } else {
+            currentChunkSize = minChunkSize
+        }
+        val chunk = source.read(position, maxOf(count, currentChunkSize))
         if (chunk.isEmpty()) return chunk
         buffer = chunk
         bufferStart = position
         return buffer.copyOfRange(0, minOf(count, buffer.size))
+    }
+
+    private fun scaleUpChunkSize() {
+        val doubled = (currentChunkSize.toLong() * 2L).coerceAtMost(chunkSize.toLong())
+        currentChunkSize = doubled.toInt().coerceAtLeast(minChunkSize)
     }
 
     private fun holds(position: Long): Boolean =
@@ -51,10 +66,12 @@ class BufferedMediaByteSource(
     override fun close() {
         buffer = ByteArray(0)
         bufferStart = -1L
+        currentChunkSize = minChunkSize
         source.close()
     }
 
     private companion object {
+        const val INITIAL_CHUNK_SIZE = 256 * 1024
         const val DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024
     }
 }

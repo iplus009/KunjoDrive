@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
@@ -29,9 +28,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.novo.drive.core.media.ThumbnailBucket
 import com.novo.drive.domain.model.DriveFile
 import com.novo.drive.presentation.common.Formatters
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.theme.IplusTheme
 import com.novo.drive.resources.Res
 import com.novo.drive.resources.common_content_description_available_offline
@@ -57,26 +59,21 @@ fun FileListItem(
     onMoreClick: (() -> Unit)? = null
 ) {
     val compact = LocalCompactLayout.current
-    val isLight = MaterialTheme.colorScheme.background.red > 0.5f
     val palette = IplusTheme.palette
-    val rowShape = RoundedCornerShape(14.dp)
+    val rowShape = CraftShapes.Card
 
     val rowModifier = if (selected) {
         modifier
             .fillMaxWidth()
             .clip(rowShape)
             .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.50f))
-            .border(1.dp, palette.accentPrimary.copy(alpha = 0.60f), rowShape)
+            .border(CraftSizes.Hairline, palette.accentPrimary.copy(alpha = 0.60f), rowShape)
     } else {
         modifier
             .fillMaxWidth()
             .clip(rowShape)
-            .liquidGlassBackground(
-                shape = rowShape,
-                tintAlpha = if (isLight) 0.85f else 0.55f,
-                borderAlpha = if (isLight) 0.35f else 0.28f,
-                borderWidth = 1.dp
-            )
+            .background(palette.cardBackground)
+            .border(CraftSizes.Hairline, palette.cardBorder, rowShape)
     }
 
     Row(
@@ -89,16 +86,17 @@ fun FileListItem(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 14.dp, vertical = if (compact) 6.dp else 10.dp),
+            .padding(horizontal = CraftSpacing.Md, vertical = if (compact) CraftSpacing.Xs else CraftSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box {
             FileThumbnail(
                 file = file,
+                bucket = ThumbnailBucket.LIST,
                 contentDescription = null,
                 modifier = Modifier
-                    .size(if (compact) 38.dp else 46.dp)
-                    .clip(MaterialTheme.shapes.medium)
+                    .size(if (compact) 40.dp else 48.dp)
+                    .clip(CraftShapes.CardCompact)
             )
             if (selected) {
                 Icon(
@@ -106,12 +104,12 @@ fun FileListItem(
                     contentDescription = stringResource(Res.string.common_content_description_selected),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .size(18.dp),
+                        .size(CraftSizes.IconMd),
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
         }
-        Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
+        Spacer(Modifier.width(if (compact) CraftSpacing.Sm else CraftSpacing.Md))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -123,7 +121,7 @@ fun FileListItem(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (file.versionNumber > 1) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(CraftSpacing.Xs))
                     Text(
                         text = "v${file.versionNumber}",
                         style = MaterialTheme.typography.labelSmall,
@@ -131,7 +129,7 @@ fun FileListItem(
                         modifier = Modifier
                             .clip(MaterialTheme.shapes.small)
                             .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.Xxs)
                     )
                 }
             }
@@ -148,22 +146,22 @@ fun FileListItem(
             }
         }
         if (file.isFavorite && showFavorite) {
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(CraftSpacing.Xs))
             Icon(
                 imageVector = Icons.Filled.Star,
                 contentDescription = stringResource(Res.string.common_content_description_favorite),
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(CraftSpacing.Md),
                 tint = MaterialTheme.colorScheme.tertiary
             )
         }
         if (file.isAvailableOffline && showAvailableOffline) {
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(CraftSpacing.Xs))
             Icon(
                 imageVector = Icons.Filled.OfflinePin,
                 contentDescription = stringResource(
                     Res.string.common_content_description_available_offline
                 ),
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(CraftSpacing.Md),
                 tint = MaterialTheme.colorScheme.secondary
             )
         }
@@ -177,13 +175,13 @@ fun FileListItem(
             Spacer(Modifier.width(4.dp))
             IconButton(
                 onClick = onMoreClick,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(CraftSizes.MinTouchTarget)
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Options",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(CraftSizes.IconMd)
                 )
             }
         }

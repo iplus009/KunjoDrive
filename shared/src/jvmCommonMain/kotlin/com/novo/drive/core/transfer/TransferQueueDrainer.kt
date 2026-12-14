@@ -12,6 +12,7 @@ import com.novo.drive.domain.model.TransferType
 import com.novo.drive.domain.model.UserPreferences
 import com.novo.drive.domain.repository.SettingsRepository
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -74,7 +75,7 @@ class TransferQueueDrainer(
                             return@launch
                         }
                         try {
-                            runTransfer(next, prefs.transferRetryCount, onTerminalFailure)
+                            runTransfer(next, prefs.transferRetryCount, isStopped, onTerminalFailure)
                         } finally {
                             withContext(NonCancellable) {
                                 claimLock.withLock { executing.remove(next) }
@@ -113,8 +114,22 @@ class TransferQueueDrainer(
         backupResumeScheduler.resumeWhen(prefs.backupChargingOnly, prefs.backupWifiOnly)
     }
 
-    private fun concurrencyOf(prefs: UserPreferences): Int =
-        if (prefs.isFamilyMember) 1 else prefs.transferConcurrency.coerceIn(1, MAX_CONCURRENCY)
+    internal fun concurrencyOf(prefs: UserPreferences): Int {
+        if (prefs.isFamilyMember) return 1
+        val base = prefs.transferConcurrency.coerceIn(1, MAX_CONCURRENCY)
+        val safeCap = when {
+            prefs.safeUploadSpeedKbps <= 0 -> MAX_CONCURRENCY
+            prefs.safeUploadSpeedKbps <= 1024 -> 1
+            prefs.safeUploadSpeedKbps <= 2048 -> 2
+            else -> 3
+        }
+        return minOf(base, safeCap)
+    }
+
+    internal fun backoffSeconds(attempt: Int, retryAfterSeconds: Int?): Int =
+        retryAfterSeconds
+            ?: (BASE_BACKOFF_SECONDS shl (attempt - 1).coerceIn(0, 10))
+                .coerceAtMost(MAX_BACKOFF_SECONDS)
 
     /**
      * Raising the setting wakes a parked slot at once; returns false once the queue drains so the
@@ -151,14 +166,24 @@ class TransferQueueDrainer(
     private suspend fun runTransfer(
         transferId: String,
         maxRetries: Int,
+        isStopped: () -> Boolean,
         onTerminalFailure: suspend (TransferEntity) -> Unit
     ) {
         var attempt = 0
         while (true) {
+            if (isStopped()) return
             val current = transferDao.byId(transferId) ?: return
             if (current.state != TransferState.RUNNING) return
 
-            when (val outcome = transferExecutor.execute(current)) {
+            val outcome = try {
+                transferExecutor.execute(current)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TransferOutcome.Failed(e.message ?: "Transfer encountered an unexpected error.")
+            }
+
+            when (outcome) {
                 is TransferOutcome.Completed -> {
                     refreshSession(current.backupSessionId)
                     return
@@ -193,9 +218,21 @@ class TransferQueueDrainer(
                         refreshSession(current.backupSessionId)
                         return
                     }
-                    val backoffSeconds = outcome.retryAfterSeconds
-                        ?: (BASE_BACKOFF_SECONDS shl (attempt - 1)).coerceAtMost(MAX_BACKOFF_SECONDS)
-                    delay((backoffSeconds * 1000L).milliseconds)
+                    val totalWaitMs = backoffSeconds(attempt, outcome.retryAfterSeconds) * 1000L
+                    var waitedMs = 0L
+                    while (waitedMs < totalWaitMs) {
+                        if (isStopped()) return
+                        val rowState = transferDao.byId(transferId)?.state
+                        if (rowState != TransferState.RUNNING) {
+                            if (rowState == TransferState.CANCELLED) {
+                                refreshSession(current.backupSessionId)
+                            }
+                            return
+                        }
+                        val stepMs = minOf(BACKOFF_POLL_MS, totalWaitMs - waitedMs)
+                        delay(stepMs.milliseconds)
+                        waitedMs += stepMs
+                    }
                 }
             }
         }
@@ -216,5 +253,6 @@ class TransferQueueDrainer(
         const val SLOT_WAIT_MS = 5_000L
         const val BASE_BACKOFF_SECONDS = 2
         const val MAX_BACKOFF_SECONDS = 300
+        const val BACKOFF_POLL_MS = 50L
     }
 }

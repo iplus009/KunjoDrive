@@ -1,5 +1,6 @@
 package com.novo.drive.core.files
 
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -34,7 +35,42 @@ object DocumentTreePaths {
     }
 
     fun documentToFilePath(context: Context, uri: Uri): String? =
-        mediaStorePath(context, uri) ?: externalDocumentPath(context, uri)
+        mediaStorePath(context, uri)
+            ?: externalDocumentPath(context, uri)
+            ?: downloadsDocumentPath(context, uri)
+
+    private fun downloadsDocumentPath(context: Context, uri: Uri): String? = runCatching {
+        if (uri.authority != DOWNLOADS_AUTHORITY) return@runCatching null
+        if (!DocumentsContract.isDocumentUri(context, uri)) return@runCatching null
+        val docId = DocumentsContract.getDocumentId(uri)
+        if (docId.startsWith("raw:")) {
+            return@runCatching docId.removePrefix("raw:").takeIf { File(it).isFile }
+        }
+        val numericId = when {
+            docId.startsWith("msf:") -> docId.removePrefix("msf:").toLongOrNull()
+            else -> docId.toLongOrNull()
+        } ?: return@runCatching null
+        val queryUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentUris.withAppendedId(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                numericId
+            )
+        } else {
+            ContentUris.withAppendedId(
+                Uri.parse("content://downloads/public_downloads"),
+                numericId
+            )
+        }
+        context.contentResolver.query(
+            queryUri,
+            arrayOf(MediaStore.MediaColumns.DATA),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }?.takeIf { File(it).isFile }
+    }.getOrNull()
 
     private fun mediaStorePath(context: Context, uri: Uri): String? = runCatching {
         val mediaUri = when {
@@ -83,5 +119,6 @@ object DocumentTreePaths {
 
     private const val PRIMARY_VOLUME = "primary"
     private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+    private const val DOWNLOADS_AUTHORITY = "com.android.providers.downloads.documents"
     private const val REMOVABLE_MOUNT_ROOT = "/storage"
 }

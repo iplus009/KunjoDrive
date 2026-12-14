@@ -14,6 +14,8 @@ class ChannelOwnership(
     suspend fun claimUnowned(chatId: Long) {
         fileDao.claimUnownedRows(chatId)
         folderDao.claimUnownedRows(chatId)
+        exclusionDao.deleteConflictingUnownedRows(chatId)
         exclusionDao.claimUnownedRows(chatId)
+        exclusionDao.deleteUnownedRows()
     }
 }

@@ -60,6 +60,7 @@ import com.novo.drive.domain.model.AppLanguage
 import com.novo.drive.resources.settings_delete_after_upload
 import com.novo.drive.resources.settings_delete_after_upload_summary
 import com.novo.drive.resources.Res
+import com.novo.drive.resources.auto_preview_limit_labels
 import com.novo.drive.resources.language_english
 import com.novo.drive.resources.language_bengali
 import com.novo.drive.resources.language_labels
@@ -80,6 +81,7 @@ import com.novo.drive.resources.settings_add_another_folder
 import com.novo.drive.resources.settings_app_lock
 import com.novo.drive.resources.settings_archived_shortcut
 import com.novo.drive.resources.settings_auto_clear_trash
+import com.novo.drive.resources.settings_auto_preview_limit
 import com.novo.drive.resources.settings_auto_lock
 import com.novo.drive.resources.settings_automatic_backup
 import com.novo.drive.resources.settings_back_new_media_instantly
@@ -458,7 +460,7 @@ private fun AccountSection(
                     )
                     if (state.user?.isPremium == true) append(" · Premium (4 GB uploads)")
                 },
-                onClick = { }
+                onClick = null
             )
         }
         add {
@@ -706,6 +708,7 @@ private fun StorageSection(
     val prefs = state.preferences
     val reclaimable by viewModel.reclaimableBytes.collectAsStateWithLifecycle()
     var showTrashDialog by remember { mutableStateOf(false) }
+    var showAutoPreviewLimitDialog by remember { mutableStateOf(false) }
     var confirmFreeUpSpace by remember { mutableStateOf(false) }
     var confirmClearThumbnails by remember { mutableStateOf(false) }
 
@@ -749,6 +752,19 @@ private fun StorageSection(
                 viewModel.update { it.copy(trashAutoClearDays = days) }
             },
             onDismiss = { showTrashDialog = false }
+        )
+    }
+
+    if (showAutoPreviewLimitDialog) {
+        ChoiceDialog(
+            title = stringResource(Res.string.settings_auto_preview_limit),
+            options = autoPreviewLimitOptions.map { it to autoPreviewLimitLabel(it) },
+            selected = prefs.autoPreviewLimitMb,
+            onSelect = { limitMb ->
+                showAutoPreviewLimitDialog = false
+                viewModel.update { it.copy(autoPreviewLimitMb = limitMb) }
+            },
+            onDismiss = { showAutoPreviewLimitDialog = false }
         )
     }
 
@@ -832,6 +848,13 @@ private fun StorageSection(
                     viewModel.update { it.copy(maxCacheSizeMb = value * 256) }
                 },
                 valueLabel = { Formatters.bytes(it * 256L * 1024 * 1024) }
+            )
+        }
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_auto_preview_limit),
+                subtitle = autoPreviewLimitLabel(prefs.autoPreviewLimitMb),
+                onClick = { showAutoPreviewLimitDialog = true }
             )
         }
         add {
@@ -1303,18 +1326,40 @@ private fun AdvancedSection(
 ) {
     val prefs = state.preferences
     val isBn = com.novo.drive.presentation.common.isBengaliUi()
+    val lang = if (isBn) AppLanguage.BENGALI else AppLanguage.ENGLISH
     var showSpeedLimitDialog by remember { mutableStateOf(false) }
-    val speedOptions = listOf(
-        0 to if (isBn) "সীমাহীন (Unlimited Speed)" else "Unlimited Speed",
-        1024 to "1 MB/s (Ultra Anti-Ban Safe)",
-        2048 to "2 MB/s (Balanced Safe)",
-        4096 to "4 MB/s (Fast Safe)"
+    val streamLimitOptions = listOf(
+        0 to com.novo.drive.core.common.bi(
+            "Unlimited (uses parallel transfer setting)",
+            "সীমাহীন (প্যারালাল ট্রান্সফার সেটিং অনুযায়ী)",
+            lang
+        ),
+        1024 to com.novo.drive.core.common.bi(
+            "1 concurrent stream (Ultra Anti-Ban Safe)",
+            "১টি সমান্তরাল স্ট্রিম (সর্বোচ্চ নিরাপদ)",
+            lang
+        ),
+        2048 to com.novo.drive.core.common.bi(
+            "2 concurrent streams (Balanced Safe)",
+            "২টি সমান্তরাল স্ট্রিম (ভারসাম্যপূর্ণ নিরাপদ)",
+            lang
+        ),
+        4096 to com.novo.drive.core.common.bi(
+            "3 concurrent streams (Fast Safe)",
+            "৩টি সমান্তরাল স্ট্রিম (দ্রুত নিরাপদ)",
+            lang
+        )
+    )
+    val streamLimitTitle = com.novo.drive.core.common.bi(
+        "Safe Concurrent Stream Limit",
+        "নিরাপদ সমান্তরাল স্ট্রিম সীমা",
+        lang
     )
 
     if (showSpeedLimitDialog) {
         ChoiceDialog(
-            title = if (isBn) "অ্যান্টি-ব্যান সেফ আপলোড স্পিড" else "Anti-Ban Safe Upload Speed",
-            options = speedOptions,
+            title = streamLimitTitle,
+            options = streamLimitOptions,
             selected = prefs.safeUploadSpeedKbps,
             onSelect = { kbps ->
                 showSpeedLimitDialog = false
@@ -1333,10 +1378,20 @@ private fun AdvancedSection(
             )
         }
         add {
+            val mappedStreams = when {
+                prefs.safeUploadSpeedKbps <= 0 -> null
+                prefs.safeUploadSpeedKbps <= 1024 -> 1
+                prefs.safeUploadSpeedKbps <= 2048 -> 2
+                else -> 3
+            }
             SettingsClickRow(
-                title = if (isBn) "অ্যান্টি-ব্যান সেফ আপলোড স্পিড লিমিটার" else "Anti-Ban Safe Upload Speed Limiter",
-                subtitle = speedOptions.firstOrNull { it.first == prefs.safeUploadSpeedKbps }?.second
-                    ?: "${prefs.safeUploadSpeedKbps} KB/s",
+                title = streamLimitTitle,
+                subtitle = streamLimitOptions.firstOrNull { it.first == prefs.safeUploadSpeedKbps }?.second
+                    ?: com.novo.drive.core.common.bi(
+                        "$mappedStreams concurrent stream(s)",
+                        "${mappedStreams}টি সমান্তরাল স্ট্রিম",
+                        lang
+                    ),
                 onClick = { showSpeedLimitDialog = true }
             )
         }
@@ -1422,6 +1477,12 @@ private val trashDayOptions = listOf(0, 1, 7, 30, 90, 365)
 @Composable
 private fun trashDaysLabel(days: Int): String =
     labelFor(Res.array.trash_clear_labels, trashDayOptions, days) { "$it d" }
+
+private val autoPreviewLimitOptions = listOf(10, 25, 50, 100, 0)
+
+@Composable
+private fun autoPreviewLimitLabel(limitMb: Int): String =
+    labelFor(Res.array.auto_preview_limit_labels, autoPreviewLimitOptions, limitMb) { "$it MB" }
 
 /**
  * Labels live in arrays.xml so translations can reword them; a value outside the set shows as a

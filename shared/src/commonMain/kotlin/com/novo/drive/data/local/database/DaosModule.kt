@@ -17,5 +17,4 @@ val daosModule = module {
     single { get<IplusDriveDatabase>().folderTombstoneDao() }
     single { get<IplusDriveDatabase>().familyDao() }
     single { get<IplusDriveDatabase>().ocrTextDao() }
-    single { get<IplusDriveDatabase>().iplusMessageDao() }
 }

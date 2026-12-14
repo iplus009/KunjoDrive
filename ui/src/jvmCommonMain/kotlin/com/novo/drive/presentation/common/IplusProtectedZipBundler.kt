@@ -1,5 +1,6 @@
 package com.novo.drive.presentation.common
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
@@ -88,9 +89,12 @@ object IplusProtectedZipBundler {
                     zip.addFile(src, entryParams)
                 }
             }
-        } catch (t: Throwable) {
+        } catch (e: CancellationException) {
             target.delete()
-            throw t
+            throw e
+        } catch (_: Throwable) {
+            target.delete()
+            return@withContext null
         }
         target.takeIf { it.exists() && it.length() > 0L }
     }

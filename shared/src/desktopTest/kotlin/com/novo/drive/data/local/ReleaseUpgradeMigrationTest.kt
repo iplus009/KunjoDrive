@@ -2,6 +2,15 @@ package com.novo.drive.data.local
 
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.novo.drive.data.local.database.MIGRATION_1_2
+import com.novo.drive.data.local.database.MIGRATION_2_3
+import com.novo.drive.data.local.database.MIGRATION_3_4
+import com.novo.drive.data.local.database.MIGRATION_4_5
+import com.novo.drive.data.local.database.MIGRATION_5_6
+import com.novo.drive.data.local.database.MIGRATION_6_7
+import com.novo.drive.data.local.database.MIGRATION_7_8
+import com.novo.drive.data.local.database.MIGRATION_8_9
+import com.novo.drive.data.local.database.MIGRATION_9_10
 import com.novo.drive.data.local.database.MIGRATION_10_11
 import com.novo.drive.data.local.database.MIGRATION_11_12
 import com.novo.drive.data.local.database.MIGRATION_12_13
@@ -13,6 +22,7 @@ import com.novo.drive.data.local.database.MIGRATION_17_18
 import com.novo.drive.data.local.database.MIGRATION_18_19
 import com.novo.drive.data.local.database.MIGRATION_19_20
 import com.novo.drive.data.local.database.MIGRATION_20_21
+import com.novo.drive.data.local.database.MIGRATION_21_22
 import com.novo.drive.data.local.database.IplusDriveDatabase
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +69,7 @@ class ReleaseUpgradeMigrationTest {
             .addMigrations(
                 MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
                 MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
-                MIGRATION_20_21
+                MIGRATION_20_21, MIGRATION_21_22
             )
             .setDriver(BundledSQLiteDriver())
             .setQueryCoroutineContext(Dispatchers.IO)
@@ -78,6 +88,41 @@ class ReleaseUpgradeMigrationTest {
             file.delete()
         }
     }
+
+    @Test
+    fun `a v1 database upgrades cleanly through MIGRATION_1_2, 2_3, and 3_4 to current schema`() =
+        runBlocking {
+            val file = File.createTempFile("novodrive-v1", ".db")
+            file.delete()
+            createLegacyDatabase(
+                file,
+                version = 1,
+                """INSERT INTO folders (id, parentId, name, isHidden, isArchived, isFavorite,
+                       trashedAt, preTrashParentId, createdAt, modifiedAt)
+                       VALUES ('f1', NULL, 'Photos', 0, 0, 0, NULL, NULL, 1, 1)""",
+                """INSERT INTO exclusions (id, type, value, enabled, createdAt)
+                       VALUES ('e1', 'HIDDEN', '.', 1, 1)"""
+            )
+
+            val database = Room.databaseBuilder<IplusDriveDatabase>(name = file.absolutePath)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+                    MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15,
+                    MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19,
+                    MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22
+                )
+                .setDriver(BundledSQLiteDriver())
+                .setQueryCoroutineContext(Dispatchers.IO)
+                .build()
+            try {
+                assertEquals("Photos", database.folderDao().byId("f1")!!.name)
+                assertEquals(1, database.exclusionDao().enabled(null).size)
+            } finally {
+                database.close()
+                file.delete()
+            }
+        }
 
     private fun file(id: String, localPath: String?) =
         """INSERT INTO files (id, folderId, name, sizeBytes, mimeType, category, localPath,

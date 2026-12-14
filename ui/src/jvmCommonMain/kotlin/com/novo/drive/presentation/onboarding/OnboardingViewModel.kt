@@ -11,6 +11,7 @@ import com.novo.drive.core.telegram.TelegramAuthState
 import com.novo.drive.core.telegram.TelegramCredentials
 import com.novo.drive.core.transfer.MaintenanceScheduler
 import com.novo.drive.domain.model.AccountRole
+import com.novo.drive.domain.model.ChannelMergePhase
 import com.novo.drive.domain.model.Country
 import com.novo.drive.domain.model.DriveChannel
 import com.novo.drive.domain.repository.ChannelRepository
@@ -26,8 +27,10 @@ import com.novo.drive.resources.onboarding_api_hash_short
 import com.novo.drive.resources.onboarding_api_id_number
 import com.novo.drive.data.repository.KunjoAuthRepository
 import com.novo.drive.data.repository.KunjoAuthResult
+import com.novo.drive.data.repository.KunjoRestoreResult
 import com.novo.drive.resources.onboarding_enter_phone
 import com.novo.drive.resources.onboarding_no_account
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,10 +58,14 @@ class OnboardingViewModel(
     val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
 
     private var pendingFamilyGrant: NovoFamilyGrantPayload? = null
+    private var mergeJob: Job? = null
 
     init {
         telegramAuthRepository.authState
             .onEach(::onAuthStateChanged)
+            .launchIn(viewModelScope)
+        channelRepository.observePendingMerges()
+            .onEach { merges -> _uiState.update { it.copy(pendingMerges = merges) } }
             .launchIn(viewModelScope)
     }
 
@@ -132,6 +139,8 @@ class OnboardingViewModel(
                             OnboardingStep.FAMILY_LOGIN,
                             OnboardingStep.PHONE,
                             OnboardingStep.CODE,
+                            OnboardingStep.EMAIL_ADDRESS,
+                            OnboardingStep.EMAIL_CODE,
                             OnboardingStep.PASSWORD,
                             OnboardingStep.API_CREDENTIALS
                         )
@@ -435,26 +444,118 @@ class OnboardingViewModel(
 
     fun selectChannel(chatId: Long) = _uiState.update { it.copy(selectedChatId = chatId) }
 
-    fun confirmChannel() {
-        val chatId = _uiState.value.selectedChatId ?: run {
-            advancePastChannel()
-            return
-        }
-        _uiState.update { it.copy(working = true) }
+    fun createNewDrive(label: String) {
+        if (_uiState.value.working || _uiState.value.creatingDrive) return
+        _uiState.update { it.copy(creatingDrive = true, error = null) }
         viewModelScope.launch {
-            channelRepository.switchTo(chatId, index = false)
-            _uiState.update { it.copy(working = false) }
-            advancePastChannel()
+            when (val result = channelRepository.create(label.trim())) {
+                is AppResult.Success -> {
+                    val refreshed = refreshChannels().ifEmpty {
+                        (_uiState.value.channels + result.value).distinctBy { it.chatId }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            channels = refreshed,
+                            selectedChatId = result.value.chatId,
+                            channelCreated = true,
+                            creatingDrive = false,
+                            error = null
+                        )
+                    }
+                }
+
+                is AppResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            creatingDrive = false,
+                            error = result.error.toUiText()
+                        )
+                    }
+                }
+            }
         }
     }
 
-    private fun advancePastChannel() {
+    fun startMerge(
+        sourceChatId: Long,
+        targetChatId: Long,
+        deleteSourceAfterMerge: Boolean = false
+    ) {
+        mergeJob?.cancel()
+        mergeJob = viewModelScope.launch {
+            channelRepository.mergeChannel(sourceChatId, targetChatId, deleteSourceAfterMerge)
+                .collect { progress ->
+                    _uiState.update { it.copy(mergeProgress = progress) }
+                    if (progress.phase == ChannelMergePhase.COMPLETED) {
+                        val refreshed = refreshChannels()
+                        if (refreshed.isNotEmpty()) {
+                            _uiState.update { current ->
+                                val nextSelected = if (
+                                    current.selectedChatId == sourceChatId && progress.sourceDeleted
+                                ) {
+                                    targetChatId
+                                } else {
+                                    current.selectedChatId?.takeIf { id ->
+                                        refreshed.any { it.chatId == id }
+                                    } ?: targetChatId
+                                }
+                                current.copy(channels = refreshed, selectedChatId = nextSelected)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    fun cancelMerge() {
+        mergeJob?.cancel()
+        mergeJob = null
+        _uiState.update { it.copy(mergeProgress = null) }
+    }
+
+    fun dismissMergeProgress() {
+        _uiState.update { it.copy(mergeProgress = null) }
+    }
+
+    fun confirmChannel() {
+        if (_uiState.value.working) return
+        val chatId = _uiState.value.selectedChatId ?: run {
+            _uiState.update { it.copy(working = true, error = null) }
+            viewModelScope.launch { advancePastChannel(null) }
+            return
+        }
+        _uiState.update { it.copy(working = true, error = null) }
         viewModelScope.launch {
-            val existingUsername = settingsRepository.preferences.first().kunjoUsername
-            if (existingUsername.isNotBlank()) {
+            channelRepository.switchTo(chatId, index = false)
+            advancePastChannel(chatId)
+        }
+    }
+
+    private suspend fun advancePastChannel(storageChannelId: Long?) {
+        val prefs = settingsRepository.preferences.first()
+        if (prefs.kunjoUsername.isNotBlank()) {
+            _uiState.update { it.copy(working = false) }
+            advancePastKunjoAccount()
+            return
+        }
+        val tgUser = (telegramAuthRepository.getCurrentUser() as? AppResult.Success)?.value
+        val resolvedChannelId = storageChannelId ?: prefs.storageChatId
+        when (
+            val restored = kunjoAuthRepository.restoreExistingAccountDetailed(
+                telegramUserId = tgUser?.id,
+                storageChannelId = resolvedChannelId,
+                telegramUsername = tgUser?.username
+            )
+        ) {
+            is KunjoRestoreResult.Restored -> {
+                _uiState.update { it.copy(working = false) }
                 advancePastKunjoAccount()
-            } else {
-                _uiState.update { it.copy(step = OnboardingStep.KUNJO_ACCOUNT_SETUP) }
+            }
+            KunjoRestoreResult.NotFound -> {
+                _uiState.update { it.copy(working = false, step = OnboardingStep.KUNJO_ACCOUNT_SETUP) }
+            }
+            is KunjoRestoreResult.Error -> {
+                _uiState.update { it.copy(working = false, error = UiText.Plain(restored.message)) }
             }
         }
     }
@@ -487,9 +588,10 @@ class OnboardingViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingKunjoUsername = true, kunjoAccountError = null) }
             val tgUser = (telegramAuthRepository.getCurrentUser() as? AppResult.Success)?.value
+            val resolvedChannelId = state.selectedChatId ?: settingsRepository.preferences.first().storageChatId
             val result = kunjoAuthRepository.registerUsernameOnly(
                 username = cleanUser,
-                storageChannelId = state.selectedChatId,
+                storageChannelId = resolvedChannelId,
                 telegramUserId = tgUser?.id,
                 telegramUsername = tgUser?.username
             )

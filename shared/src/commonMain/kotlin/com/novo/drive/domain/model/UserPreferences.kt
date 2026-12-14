@@ -17,6 +17,8 @@ data class UserPreferences(
     val bedtimeEndHour: Int = 6,
 
     val maxCacheSizeMb: Int = 1024,
+    val thumbnailCacheVersion: Int = 1,
+    val autoPreviewLimitMb: Int = 25,
     val trashAutoClearDays: Int = 30,
 
     val appLockEnabled: Boolean = false,
@@ -83,6 +85,9 @@ data class UserPreferences(
     val streamBeforeDownload: Boolean = true,
     val preferredAudioLanguage: String = "",
     val preferredSubtitleLanguage: String = "",
+    val audioEqualizerPreset: Int = 0,
+    val audioBoostMultiplier: Float = 1.0f,
+    val audioPlaybackSpeed: Float = 1.0f,
 
     val backupNotifications: Boolean = true,
     val failureNotifications: Boolean = true,
@@ -116,4 +121,8 @@ data class UserPreferences(
 
     val isFamilyMember: Boolean
         get() = accountRole == AccountRole.FAMILY_MEMBER
+
+    companion object {
+        const val CURRENT_THUMBNAIL_CACHE_VERSION = 2
+    }
 }

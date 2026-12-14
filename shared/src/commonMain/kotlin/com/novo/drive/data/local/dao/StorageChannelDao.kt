@@ -43,6 +43,33 @@ interface StorageChannelDao {
     @Query("DELETE FROM storage_channels WHERE chatId = :chatId")
     suspend fun delete(chatId: Long)
 
+    @Query("DELETE FROM file_parts WHERE chatId = :chatId OR fileId IN (SELECT id FROM files WHERE chatId = :chatId)")
+    suspend fun deleteFileParts(chatId: Long)
+
+    @Query("DELETE FROM thumbnails WHERE fileId IN (SELECT id FROM files WHERE chatId = :chatId)")
+    suspend fun deleteThumbnails(chatId: Long)
+
+    @Query("DELETE FROM ocr_texts WHERE fileId IN (SELECT id FROM files WHERE chatId = :chatId)")
+    suspend fun deleteOcrTexts(chatId: Long)
+
+    @Query("DELETE FROM cache_entries WHERE fileId IN (SELECT id FROM files WHERE chatId = :chatId)")
+    suspend fun deleteCacheEntries(chatId: Long)
+
+    @Query("DELETE FROM backup_records WHERE chatId = :chatId OR fileId IN (SELECT id FROM files WHERE chatId = :chatId)")
+    suspend fun deleteBackupRecords(chatId: Long)
+
+    @Query("DELETE FROM exclusions WHERE chatId = :chatId")
+    suspend fun deleteExclusions(chatId: Long)
+
+    @Query("DELETE FROM folder_tombstones WHERE chatId = :chatId")
+    suspend fun deleteFolderTombstones(chatId: Long)
+
+    @Query("DELETE FROM pending_deletes WHERE chatId = :chatId")
+    suspend fun deletePendingDeletes(chatId: Long)
+
+    @Query("DELETE FROM transfers WHERE chatId = :chatId")
+    suspend fun deleteTransfers(chatId: Long)
+
     @Query("DELETE FROM files WHERE chatId = :chatId")
     suspend fun deleteFiles(chatId: Long)
 

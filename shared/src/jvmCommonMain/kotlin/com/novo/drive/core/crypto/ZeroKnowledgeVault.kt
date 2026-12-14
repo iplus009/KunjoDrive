@@ -110,19 +110,14 @@ object ZeroKnowledgeVault {
         return String(plaintextBytes, Charsets.UTF_8)
     }
 
-    private val RECOVERY_WORDS = listOf(
-        "anchor", "bridge", "cloud", "desert", "echo", "flame", "galaxy", "harbor",
-        "island", "jungle", "kunjo", "lotus", "meadow", "nebula", "ocean", "pioneer",
-        "quartz", "river", "sunburst", "timber", "ultra", "velvet", "whisper", "zenith"
-    )
+    internal val recoveryWordListSize: Int
+        get() = Bip39EnglishWords.WORDS.size
 
     fun generateRecoveryPhrase(): List<String> {
-        val words = mutableListOf<String>()
-        val pool = RECOVERY_WORDS.shuffled(secureRandom)
-        for (i in 0 until 12) {
-            words.add(pool[i % pool.size])
-        }
-        return words
+        val pool = Bip39EnglishWords.WORDS
+        return List(RECOVERY_PHRASE_WORDS) { pool[secureRandom.nextInt(pool.size)] }
     }
+
+    private const val RECOVERY_PHRASE_WORDS = 12
 }
 

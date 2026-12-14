@@ -6,9 +6,13 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +32,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,18 +41,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import com.novo.drive.core.media.PipController
 import com.novo.drive.core.media.TelegramDataSourceFactory
+import com.novo.drive.domain.repository.SettingsRepository
 import com.novo.drive.presentation.preview.IplusMediaPlayer
 import com.novo.drive.presentation.preview.PreviewContent
 import com.novo.drive.presentation.theme.DedicatedAcousticStudioTheme
 import com.novo.drive.presentation.theme.DedicatedCinemaTheaterTheme
 import java.io.File
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -54,6 +68,7 @@ class IplusPlayerActivity : FragmentActivity() {
 
     private val dataSourceFactory: TelegramDataSourceFactory by inject()
     private val pipController: PipController by inject()
+    private val settingsRepository: SettingsRepository by inject()
 
     companion object {
         const val EXTRA_FILE_PATH = "com.novo.drive.extra.FILE_PATH"
@@ -71,9 +86,19 @@ class IplusPlayerActivity : FragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        pipController.setActiveHost(this)
+    }
+
+    override fun onDestroy() {
+        pipController.unregister(this)
+        super.onDestroy()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        pipController.enter(this)
+        pipController.enter(this, auto = true)
     }
 
     override fun onPictureInPictureModeChanged(
@@ -81,15 +106,17 @@ class IplusPlayerActivity : FragmentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        pipController.onModeChanged(isInPictureInPictureMode)
+        pipController.onModeChanged(this, isInPictureInPictureMode)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pipController.setActiveHost(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+        observeScreenshotProtection()
 
         val targetPath = resolvePath()
         val targetTitle = resolveTitle(targetPath)
@@ -101,12 +128,22 @@ class IplusPlayerActivity : FragmentActivity() {
         }
 
         setContent {
+            val allowBackgroundPlayback by settingsRepository.preferences
+                .map { it.backgroundPlayback }
+                .distinctUntilChanged()
+                .collectAsStateWithLifecycle(initialValue = true)
+            val inPipMode by pipController.inPipModeFor(this)
+                .collectAsStateWithLifecycle()
+
             if (isAudio) {
                 DedicatedAcousticStudioTheme {
                     IplusPlayerContent(
+                        activity = this,
                         path = targetPath,
                         title = targetTitle,
                         isAudio = true,
+                        allowBackgroundPlayback = allowBackgroundPlayback,
+                        inPipMode = inPipMode,
                         dataSourceFactory = dataSourceFactory,
                         onBack = { finish() }
                     )
@@ -114,9 +151,12 @@ class IplusPlayerActivity : FragmentActivity() {
             } else {
                 DedicatedCinemaTheaterTheme {
                     IplusPlayerContent(
+                        activity = this,
                         path = targetPath,
                         title = targetTitle,
                         isAudio = false,
+                        allowBackgroundPlayback = allowBackgroundPlayback,
+                        inPipMode = inPipMode,
                         dataSourceFactory = dataSourceFactory,
                         onBack = { finish() }
                     )
@@ -172,21 +212,70 @@ class IplusPlayerActivity : FragmentActivity() {
         val ext = path?.substringAfterLast('.', "")?.lowercase().orEmpty()
         return ext in listOf("mp3", "m4a", "flac", "wav", "ogg", "aac", "opus", "wma")
     }
+
+    private fun observeScreenshotProtection() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                settingsRepository.preferences
+                    .map { it.appLockEnabled || it.blockScreenCapture }
+                    .distinctUntilChanged()
+                    .collect { locked ->
+                        if (locked) {
+                            window.setFlags(
+                                WindowManager.LayoutParams.FLAG_SECURE,
+                                WindowManager.LayoutParams.FLAG_SECURE
+                            )
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                        pipController.setSecureWindow(this@IplusPlayerActivity, locked)
+                    }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun IplusPlayerContent(
+    activity: FragmentActivity,
     path: String,
     title: String,
     isAudio: Boolean,
+    allowBackgroundPlayback: Boolean,
+    inPipMode: Boolean,
     dataSourceFactory: TelegramDataSourceFactory,
     onBack: () -> Unit
 ) {
     var chromeVisible by remember { mutableStateOf(true) }
     var preferredAudioLang by remember { mutableStateOf("") }
     var preferredSubLang by remember { mutableStateOf("") }
+    val view = LocalView.current
+
+    val showChrome = (chromeVisible || isAudio) && !inPipMode
+    LaunchedEffect(showChrome, activity) {
+        val controller = WindowInsetsControllerCompat(activity.window, view)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (showChrome) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    DisposableEffect(activity) {
+        onDispose {
+            val window = activity.window
+            WindowInsetsControllerCompat(window, view).show(WindowInsetsCompat.Type.systemBars())
+            if (window.attributes.screenBrightness >= 0f) {
+                window.attributes = window.attributes.apply {
+                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -200,7 +289,7 @@ private fun IplusPlayerContent(
             dataSourceFactory = dataSourceFactory,
             isActivePage = true,
             controlsVisible = chromeVisible,
-            allowBackgroundPlayback = true,
+            allowBackgroundPlayback = allowBackgroundPlayback,
             preferredAudioLanguage = preferredAudioLang,
             preferredSubtitleLanguage = preferredSubLang,
             onPreferredAudioLanguage = { preferredAudioLang = it },
@@ -210,7 +299,7 @@ private fun IplusPlayerContent(
         )
 
         AnimatedVisibility(
-            visible = chromeVisible,
+            visible = showChrome,
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter)

@@ -11,6 +11,7 @@ import com.novo.drive.core.telegram.TelegramClient
 import com.novo.drive.core.telegram.TelegramUser
 import com.novo.drive.core.transfer.MaintenanceScheduler
 import com.novo.drive.core.transfer.TransferScheduler
+import com.novo.drive.core.update.UpdateCheckResult
 import com.novo.drive.core.update.UpdateChecker
 import com.novo.drive.data.repository.LocalDataWiper
 import com.novo.drive.data.repository.KunjoAuthRepository
@@ -330,14 +331,22 @@ class SettingsViewModel(
         if (_updateState.value is UpdateState.Checking) return
         viewModelScope.launch {
             _updateState.value = UpdateState.Checking
-            val release = updateChecker.newerRelease()
-            settingsRepository.update { it.copy(notifiedUpdateVersion = release?.version ?: "") }
+            val outcome = updateChecker.checkForUpdate()
             settingsRepository.update { it.copy(lastUpdateCheckAt = System.currentTimeMillis()) }
-            _updateState.value = if (release == null) {
-                _messages.tryEmit(UiText.Resource(Res.string.about_no_update))
-                UpdateState.Idle
-            } else {
-                UpdateState.Available(release)
+            _updateState.value = when (outcome) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    settingsRepository.update { it.copy(notifiedUpdateVersion = outcome.release.version) }
+                    UpdateState.Available(outcome.release)
+                }
+                UpdateCheckResult.UpToDate -> {
+                    settingsRepository.update { it.copy(notifiedUpdateVersion = "") }
+                    _messages.tryEmit(UiText.Resource(Res.string.about_no_update))
+                    UpdateState.Idle
+                }
+                is UpdateCheckResult.Failed -> {
+                    _messages.tryEmit(UiText.Plain("Update check failed: ${outcome.reason}"))
+                    UpdateState.Idle
+                }
             }
         }
     }
@@ -391,6 +400,19 @@ class SettingsViewModel(
                                 onboardingComplete = false,
                                 storageChatId = null,
                                 backupFolders = emptySet(),
+                                appLockEnabled = false,
+                                blockScreenCapture = false,
+                                keyBackupCreated = false,
+                                folderOwnershipRepaired = false,
+                                vaultPinSalt = "",
+                                vaultPinHash = "",
+                                decoyVaultPinHash = "",
+                                decoyVaultPinSalt = "",
+                                vaultLockoutUntilMs = 0L,
+                                vaultFailedAttempts = 0,
+                                secondVaultFileIds = emptySet(),
+                                secondVaultFolderIds = emptySet(),
+                                streamBridgePin = "",
                                 accountRole = AccountRole.OWNER,
                                 familySlotIndex = 0,
                                 familyMemberName = "",

@@ -12,8 +12,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -23,6 +21,9 @@ jobs:
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v5
+
+      - name: Unit tests & androidTest compile
+        run: ./gradlew :android:testDebugUnitTest :android:compileDebugAndroidTestKotlin
 
       - name: Build FFmpeg audio decoder
         uses: ./.github/actions/build-ffmpeg-decoder
@@ -41,7 +42,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :android:assembleRelease -PwithFfmpegDecoder
+        run: ./gradlew :android:assembleRelease -PwithFfmpegDecoder -PsplitAbis=true
 
       - uses: actions/upload-artifact@v7
         with:
@@ -55,8 +56,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -66,6 +65,9 @@ jobs:
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v5
+
+      - name: Shared, UI & Desktop tests
+        run: ./gradlew :shared:desktopTest :ui:desktopTest :desktop:test
 
       - name: Cache VLC natives
         uses: actions/cache@v6
@@ -89,8 +91,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -117,8 +117,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -161,8 +159,6 @@ jobs:
     env:
       KUNJO_SUPABASE_URL: ${{ secrets.KUNJO_SUPABASE_URL }}
       KUNJO_SUPABASE_KEY: ${{ secrets.KUNJO_SUPABASE_KEY }}
-      KUNJO_BOT_TOKEN: ${{ secrets.KUNJO_BOT_TOKEN }}
-      KUNJO_ADMIN_CHAT_ID: ${{ secrets.KUNJO_ADMIN_CHAT_ID }}
     steps:
       - uses: actions/checkout@v7
 
@@ -190,28 +186,22 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Report a missing Linux build
-        if: needs.linux.result != 'success'
-        run: >-
-          echo "::warning title=No Linux artifact::Linux packaging did not
-          succeed (${{ needs.linux.result }}), so this draft has no .deb."
-
-      - name: Report a missing AppImage build
-        if: needs.appimage.result != 'success'
-        run: >-
-          echo "::warning title=No AppImage artifact::AppImage packaging did not
-          succeed (${{ needs.appimage.result }}), so this draft has no AppImage."
-
-      - name: Report a missing macOS build
-        if: needs.macos.result != 'success'
-        run: >-
-          echo "::warning title=No macOS artifact::macOS packaging did not
-          succeed (${{ needs.macos.result }}), so this draft has no .dmg."
-
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Warn on missing optional desktop artifacts
+        run: |
+          if ! ls artifacts/*.deb >/dev/null 2>&1; then
+            echo "::warning title=No Linux artifact::Linux packaging produced no .deb, so this release has no .deb."
+          fi
+          if ! ls artifacts/*.AppImage >/dev/null 2>&1; then
+            echo "::warning title=No AppImage artifact::AppImage packaging produced no .AppImage, so this release has no AppImage."
+          fi
+          if ! ls artifacts/*.dmg >/dev/null 2>&1; then
+            echo "::warning title=No macOS artifact::macOS packaging produced no .dmg, so this release has no .dmg."
+          fi
 
       - uses: softprops/action-gh-release@v3
         with:

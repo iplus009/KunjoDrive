@@ -63,7 +63,7 @@ class SplitFileMoveRebuildTest {
             trash.moveFolderToTrash(old.id)
             trash.emptyTrash()
             harness.folderState.push()
-            folders.clearPendingPublish()
+            folders.clearPendingPublish(TEST_CHAT)
 
             harness.newSync().fullResync()
 
@@ -87,7 +87,7 @@ class SplitFileMoveRebuildTest {
             publishMove()
             trash().moveFolderToTrash(folders.allFolders(TEST_CHAT).first { it.name == "Old" }.id)
             harness.folderState.push()
-            folders.clearPendingPublish()
+            folders.clearPendingPublish(TEST_CHAT)
 
             harness.newSync().fullResync()
 
@@ -107,7 +107,9 @@ class SplitFileMoveRebuildTest {
         filePartDao = database.filePartDao(),
         activeChannel = harness.activeChannel,
         transferRepository = unused<TransferRepository>(),
-        tombstoneDao = database.folderTombstoneDao()
+        tombstoneDao = database.folderTombstoneDao(),
+        ocrTextDao = database.ocrTextDao(),
+        cacheDao = database.cacheDao()
     )
 
     private suspend fun uploadedUnderOldSub(withFolderId: Boolean = false) {

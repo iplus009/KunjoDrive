@@ -26,6 +26,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.novo.drive.core.common.AppNotifications
 import com.novo.drive.core.files.PendingShare
+import com.novo.drive.core.files.ShareLinkCodec
+import com.novo.drive.core.files.ShareLinkPayload
 import com.novo.drive.core.media.PipController
 import com.novo.drive.domain.model.AppLanguage
 import com.novo.drive.domain.repository.SettingsRepository
@@ -71,15 +73,25 @@ class MainActivity : FragmentActivity() {
                         } else {
                             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         }
-                        pipController.setSecureWindow(locked)
+                        pipController.setSecureWindow(this@MainActivity, locked)
                     }
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        pipController.setActiveHost(this)
+    }
+
+    override fun onDestroy() {
+        pipController.unregister(this)
+        super.onDestroy()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        pipController.enter(this)
+        pipController.enter(this, auto = true)
     }
 
     override fun onPictureInPictureModeChanged(
@@ -87,12 +99,13 @@ class MainActivity : FragmentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        pipController.onModeChanged(isInPictureInPictureMode)
+        pipController.onModeChanged(this, isInPictureInPictureMode)
     }
 
     private val pendingShare: PendingShare by inject()
 
     private val destination = MutableStateFlow<String?>(null)
+    private val incomingShareLink = MutableStateFlow<ShareLinkPayload?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -101,9 +114,9 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val dataUri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
-        if (dataUri != null && (dataUri.scheme == "dewan" || dataUri.scheme == "kunjodrive")) {
-            destination.value = "${com.novo.drive.core.common.NotificationDestinations.DEWAN_JOIN_PREFIX}$dataUri"
+        val parsedShareLink = intent?.dataString?.let { ShareLinkCodec.parseLink(it) }
+        if (parsedShareLink != null) {
+            incomingShareLink.value = parsedShareLink
             return
         }
         val shared = sharedUris(intent)
@@ -138,9 +151,28 @@ class MainActivity : FragmentActivity() {
         else -> emptyList()
     }
 
-    private fun destinationOf(intent: Intent?): String? = intent
-        ?.takeIf { it.action == AppNotifications.ACTION_OPEN_DESTINATION }
-        ?.getStringExtra(AppNotifications.EXTRA_DESTINATION)
+    private fun destinationOf(intent: Intent?): String? {
+        if (intent == null) return null
+        if (intent.action == AppNotifications.ACTION_OPEN_DESTINATION) {
+            return intent.getStringExtra(AppNotifications.EXTRA_DESTINATION)
+        }
+        if (intent.action == Intent.ACTION_VIEW &&
+            intent.data?.scheme.equals(DEEP_LINK_SCHEME, ignoreCase = true) &&
+            intent.data?.host.equals(DEEP_LINK_HOST_OPEN, ignoreCase = true)
+        ) {
+            val requested = intent.data?.getQueryParameter(AppNotifications.EXTRA_DESTINATION)
+                ?.takeIf { it.isNotBlank() }
+                ?: intent.data?.pathSegments?.firstOrNull()?.takeIf { it.isNotBlank() }
+            return when (requested?.lowercase(Locale.ROOT)) {
+                AppNotifications.DESTINATION_TRANSFERS -> AppNotifications.DESTINATION_TRANSFERS
+                AppNotifications.DESTINATION_NOTE -> AppNotifications.DESTINATION_NOTE
+                AppNotifications.DESTINATION_UPDATE -> AppNotifications.DESTINATION_UPDATE
+                AppNotifications.DESTINATION_FILES, null -> AppNotifications.DESTINATION_FILES
+                else -> AppNotifications.DESTINATION_FILES
+            }
+        }
+        return null
+    }
 
     private var appliedLegacyLangCode: String = AppLanguage.ENGLISH.code
 
@@ -149,8 +181,8 @@ class MainActivity : FragmentActivity() {
             .getString(KEY_LOCALE_CODE, AppLanguage.ENGLISH.code)
             ?: AppLanguage.ENGLISH.code
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (cached == AppLanguage.ENGLISH.code) {
-                Locale.setDefault(Locale.forLanguageTag("en"))
+            if (cached == AppLanguage.ENGLISH.code || cached == AppLanguage.BENGALI.code) {
+                Locale.setDefault(Locale.forLanguageTag(cached))
             }
             super.attachBaseContext(newBase)
             return
@@ -181,6 +213,10 @@ class MainActivity : FragmentActivity() {
                         AppLanguage.SYSTEM -> systemLocale
                     }
                     Locale.setDefault(target)
+                    val prefs = getSharedPreferences(LOCALE_CACHE_PREFS, Context.MODE_PRIVATE)
+                    if (prefs.getString(KEY_LOCALE_CODE, null) != lang.code) {
+                        prefs.edit().putString(KEY_LOCALE_CODE, lang.code).apply()
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         val lm = getSystemService(LocaleManager::class.java)
                         val desired = when (lang) {
@@ -192,10 +228,6 @@ class MainActivity : FragmentActivity() {
                             lm.applicationLocales = desired
                         }
                     } else if (lang.code != appliedLegacyLangCode) {
-                        getSharedPreferences(LOCALE_CACHE_PREFS, Context.MODE_PRIVATE)
-                            .edit()
-                            .putString(KEY_LOCALE_CODE, lang.code)
-                            .apply()
                         appliedLegacyLangCode = lang.code
                         recreate()
                     }
@@ -206,10 +238,13 @@ class MainActivity : FragmentActivity() {
     private companion object {
         const val LOCALE_CACHE_PREFS = "locale_cache"
         const val KEY_LOCALE_CODE = "lang"
+        const val DEEP_LINK_SCHEME = "kunjodrive"
+        const val DEEP_LINK_HOST_OPEN = "open"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pipController.setActiveHost(this)
         observeLanguage()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -217,13 +252,17 @@ class MainActivity : FragmentActivity() {
         )
         applyWindowBackground()
         observeScreenshotProtection()
-        handleIntent(intent)
+        if (savedInstanceState == null) {
+            handleIntent(intent)
+        }
         setContent {
             ProvidePlatformActions {
                 IplusDriveApp(
                     pendingShare = pendingShare,
                     notificationDestination = destination.collectAsStateWithLifecycle().value,
-                    onDestinationHandled = { destination.value = null }
+                    onDestinationHandled = { destination.value = null },
+                    incomingShareLink = incomingShareLink.collectAsStateWithLifecycle().value,
+                    onIncomingShareLinkHandled = { incomingShareLink.value = null }
                 )
             }
         }

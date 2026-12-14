@@ -24,8 +24,23 @@ interface ExclusionDao {
     @Query("SELECT * FROM exclusions WHERE enabled = 1 AND chatId IS :chatId")
     suspend fun enabled(chatId: Long?): List<ExclusionEntity>
 
-    @Query("UPDATE exclusions SET chatId = :chatId WHERE chatId IS NULL")
+    @Query(
+        """DELETE FROM exclusions
+           WHERE chatId IS NULL
+             AND EXISTS (
+                 SELECT 1 FROM exclusions AS owned
+                 WHERE owned.chatId = :chatId
+                   AND owned.type = exclusions.type
+                   AND owned.value = exclusions.value
+             )"""
+    )
+    suspend fun deleteConflictingUnownedRows(chatId: Long)
+
+    @Query("UPDATE OR IGNORE exclusions SET chatId = :chatId WHERE chatId IS NULL")
     suspend fun claimUnownedRows(chatId: Long)
+
+    @Query("DELETE FROM exclusions WHERE chatId IS NULL")
+    suspend fun deleteUnownedRows()
 
     @Query("SELECT COUNT(*) FROM exclusions WHERE chatId IS :chatId AND type = :type")
     suspend fun countByType(chatId: Long?, type: ExclusionType): Int

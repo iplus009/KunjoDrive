@@ -76,14 +76,59 @@ class OcrIndexServiceTest {
         assertEquals(2, extractor.calls)
     }
 
-    private fun service(ocrIndexingEnabled: Boolean) = OcrIndexService(
+    @Test
+    fun `T1_5 unsupported Desktop extractor skips images without poisoning ocr_text`() = runBlocking {
+        seedImage("img1")
+        var calls = 0
+        val unsupported = object : OcrExtractor {
+            override val supportsImages: Boolean = false
+            override suspend fun extractText(localPath: String): String? {
+                calls++
+                return null
+            }
+        }
+        val service = service(ocrIndexingEnabled = true, customExtractor = unsupported)
+
+        assertNull(service.indexSingleFile("img1"))
+        assertEquals(0, service.indexPendingBatch())
+        assertEquals(0, calls)
+        assertNull(harness.database.ocrTextDao().byFileId("img1"))
+    }
+
+    @Test
+    fun `T1_5 null or throwing OCR extraction does not poison row and allows retry`() = runBlocking {
+        seedImage("img1")
+        var shouldFail = true
+        val flaky = object : OcrExtractor {
+            override suspend fun extractText(localPath: String): String? {
+                if (shouldFail) throw IllegalStateException("Transient MLKit error")
+                return "recovered receipt"
+            }
+        }
+        val service = service(ocrIndexingEnabled = true, customExtractor = flaky)
+
+        assertNull(service.indexSingleFile("img1"))
+        assertNull(harness.database.ocrTextDao().byFileId("img1"))
+
+        assertEquals(0, service.indexPendingBatch())
+        assertNull(harness.database.ocrTextDao().byFileId("img1"))
+
+        shouldFail = false
+        assertEquals(1, service.indexPendingBatch())
+        assertEquals("recovered receipt", service.observeTextForFile("img1").first())
+    }
+
+    private fun service(
+        ocrIndexingEnabled: Boolean,
+        customExtractor: OcrExtractor = extractor
+    ) = OcrIndexService(
         fileDao = harness.database.fileDao(),
         ocrTextDao = harness.database.ocrTextDao(),
         activeChannel = harness.activeChannel,
         settingsRepository = FakeSettings(
             UserPreferences(storageChatId = TEST_CHAT, ocrIndexingEnabled = ocrIndexingEnabled)
         ),
-        ocrExtractor = extractor
+        ocrExtractor = customExtractor
     )
 
     private suspend fun seedImage(

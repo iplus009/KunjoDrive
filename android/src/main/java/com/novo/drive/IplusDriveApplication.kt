@@ -15,10 +15,13 @@ import com.novo.drive.core.transfer.MaintenanceScheduler
 import com.novo.drive.core.transfer.MediaStoreWatcher
 import com.novo.drive.di.appModules
 import com.novo.drive.data.repository.FolderOwnershipRepair
+import com.novo.drive.domain.model.UserPreferences
+import com.novo.drive.domain.repository.CacheRepository
 import com.novo.drive.domain.repository.FileRepository
 import com.novo.drive.domain.repository.SettingsRepository
 import com.novo.drive.domain.repository.TransferRepository
 import com.novo.drive.domain.repository.TrashRepository
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,6 +42,8 @@ open class IplusDriveApplication : Application(), SingletonImageLoader.Factory {
 
     private val settingsRepository: SettingsRepository by inject()
 
+    private val cacheRepository: CacheRepository by inject()
+
     private val transferRepository: TransferRepository by inject()
 
     private val fileRepository: FileRepository by inject()
@@ -55,7 +60,11 @@ open class IplusDriveApplication : Application(), SingletonImageLoader.Factory {
 
     private val debugLogController: DebugLogController by inject()
 
-    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val applicationScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            SafeLog.e("KunjoDriveApp", "Unhandled startup coroutine failure", error)
+        }
+    )
 
     override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoader
 
@@ -74,21 +83,38 @@ open class IplusDriveApplication : Application(), SingletonImageLoader.Factory {
         proxyFailover.start(applicationScope)
         debugLogController.start(applicationScope, alwaysVerbose = BuildConfig.DEBUG)
         applicationScope.launch {
-            transferRepository.recoverOrphanedTransfers()
-            fileRepository.sweepImportOrphans()
-            folderOwnershipRepair.runOnce()
-            folderOwnershipRepair.refileStrayFiles()
-            publishScheduler.kick()
-            trashRepository.repairTrashTree()
-            val prefs = settingsRepository.preferences.first()
-            maintenanceScheduler.scheduleAll(
-                backupEnabled = prefs.autoBackupEnabled && prefs.backupIntervalHours > 0,
-                backupIntervalHours = prefs.backupIntervalHours,
-                wifiOnly = prefs.backupWifiOnly,
-                chargingOnly = prefs.backupChargingOnly,
-                instantBackup = prefs.instantBackupEnabled,
-                updateChecks = prefs.updateCheckEnabled
-            )
+            runCatching {
+                val prefs = settingsRepository.preferences.first()
+                if (prefs.thumbnailCacheVersion < UserPreferences.CURRENT_THUMBNAIL_CACHE_VERSION) {
+                    cacheRepository.clearThumbnails()
+                    settingsRepository.update {
+                        it.copy(thumbnailCacheVersion = UserPreferences.CURRENT_THUMBNAIL_CACHE_VERSION)
+                    }
+                }
+            }.onFailure { SafeLog.w("KunjoDriveApp", "thumbnailCacheVersion migration failed", it) }
+            runCatching { transferRepository.recoverOrphanedTransfers() }
+                .onFailure { SafeLog.w("KunjoDriveApp", "recoverOrphanedTransfers failed", it) }
+            runCatching { fileRepository.sweepImportOrphans() }
+                .onFailure { SafeLog.w("KunjoDriveApp", "sweepImportOrphans failed", it) }
+            runCatching { folderOwnershipRepair.runOnce() }
+                .onFailure { SafeLog.w("KunjoDriveApp", "folderOwnershipRepair.runOnce failed", it) }
+            runCatching { folderOwnershipRepair.refileStrayFiles() }
+                .onFailure { SafeLog.w("KunjoDriveApp", "folderOwnershipRepair.refileStrayFiles failed", it) }
+            runCatching { publishScheduler.kick() }
+                .onFailure { SafeLog.w("KunjoDriveApp", "publishScheduler.kick failed", it) }
+            runCatching { trashRepository.repairTrashTree() }
+                .onFailure { SafeLog.w("KunjoDriveApp", "trashRepository.repairTrashTree failed", it) }
+            runCatching {
+                val prefs = settingsRepository.preferences.first()
+                maintenanceScheduler.scheduleAll(
+                    backupEnabled = prefs.autoBackupEnabled && prefs.backupIntervalHours > 0,
+                    backupIntervalHours = prefs.backupIntervalHours,
+                    wifiOnly = prefs.backupWifiOnly,
+                    chargingOnly = prefs.backupChargingOnly,
+                    instantBackup = prefs.instantBackupEnabled,
+                    updateChecks = prefs.updateCheckEnabled
+                )
+            }.onFailure { SafeLog.w("KunjoDriveApp", "maintenanceScheduler.scheduleAll failed", it) }
         }
     }
 }

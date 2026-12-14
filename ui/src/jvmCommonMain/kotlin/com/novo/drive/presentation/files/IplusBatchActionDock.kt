@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,7 +34,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import com.novo.drive.presentation.components.craft.CraftRadius
+import com.novo.drive.presentation.components.craft.CraftShapes
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.components.craft.CraftSpacing
 import com.novo.drive.presentation.theme.LocalIplusPalette
 
 /**
@@ -59,20 +63,16 @@ fun IplusBatchActionDock(
         exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         modifier = modifier
     ) {
-        val dockShape = RoundedCornerShape(26.dp)
+        val dockShape = RoundedCornerShape(CraftRadius.Xxl)
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .clip(dockShape)
-                .liquidGlassBackground(
-                    shape = dockShape,
-                    tintAlpha = 0.94f,
-                    borderAlpha = 0.55f,
-                    borderWidth = 1.dp
-                )
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .background(palette.surfaceColor)
+                .border(CraftSizes.Hairline, palette.surfaceBorder, dockShape)
+                .padding(horizontal = CraftSpacing.Sm, vertical = CraftSpacing.Xs)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -86,9 +86,9 @@ fun IplusBatchActionDock(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(CraftShapes.CardCompact)
                             .background(palette.accentPrimary.copy(alpha = 0.20f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = CraftSpacing.Xs, vertical = CraftSpacing.Xxs)
                     ) {
                         Text(
                             text = if (com.novo.drive.presentation.common.isBengaliUi()) "$selectedCount টি ফাইল" else "$selectedCount selected",
@@ -100,13 +100,13 @@ fun IplusBatchActionDock(
 
                     IconButton(
                         onClick = onClearSelection,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(CraftSizes.MinTouchTarget)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Clear",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(CraftSizes.IconSm)
                         )
                     }
                 }
@@ -126,19 +126,19 @@ fun IplusBatchActionDock(
                     DockActionButton(
                         icon = Icons.Filled.DriveFileMove,
                         label = if (isBn) "মুভ" else "Move",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         onClick = onMove
                     )
                     DockActionButton(
                         icon = Icons.Filled.Lock,
                         label = if (isBn) "লক জিপ" else "Lock ZIP",
-                        tint = Color(0xFFFFD54F), // PRESERVED Part 2 Yellow #13
+                        tint = MaterialTheme.colorScheme.onSurface,
                         onClick = onSecureZip
                     )
                     DockActionButton(
                         icon = Icons.Filled.Delete,
                         label = if (isBn) "ডিলিট" else "Delete",
-                        tint = Color(0xFFFF5252),
+                        tint = MaterialTheme.colorScheme.error,
                         onClick = onDelete
                     )
                 }
@@ -173,18 +173,15 @@ private fun DockActionButton(
     tint: Color,
     onClick: () -> Unit
 ) {
-    val buttonShape = RoundedCornerShape(12.dp)
+    val palette = LocalIplusPalette.current
+    val buttonShape = CraftShapes.CardCompact
 
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(CraftSizes.MinTouchTarget)
             .clip(buttonShape)
-            .liquidGlassBackground(
-                shape = buttonShape,
-                tintAlpha = 0.50f,
-                borderAlpha = 0.40f,
-                borderWidth = 1.dp
-            )
+            .background(palette.cardBackground)
+            .border(CraftSizes.Hairline, palette.cardBorder, buttonShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -192,8 +189,7 @@ private fun DockActionButton(
             imageVector = icon,
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(CraftSizes.IconSm)
         )
     }
 }
-

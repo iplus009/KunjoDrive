@@ -22,11 +22,15 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Shape
-import com.novo.drive.presentation.components.glass.liquidGlassBackground
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.novo.drive.presentation.components.craft.CraftSizes
+import com.novo.drive.presentation.theme.IplusTheme
 
 @Composable
 fun GroupedList(
@@ -36,6 +40,7 @@ fun GroupedList(
 ) {
     val items = GroupedListScope().apply(content).items
     if (items.isEmpty()) return
+    val palette = IplusTheme.palette
 
     val visibleIndices = items.mapIndexedNotNull { index, item ->
         index.takeIf { item.visible }
@@ -63,11 +68,9 @@ fun GroupedList(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .liquidGlassBackground(
-                                shape = shape,
-                                tintAlpha = 0.65f,
-                                borderAlpha = 0.35f
-                            )
+                            .clip(shape)
+                            .background(palette.cardBackground)
+                            .border(CraftSizes.Hairline, palette.cardBorder, shape)
                     ) {
                         item.content()
                     }

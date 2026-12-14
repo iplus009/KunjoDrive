@@ -29,6 +29,7 @@ class OcrIndexService(
         ocrTextDao.observeByFileId(fileId).map { it?.extractedText?.takeIf(String::isNotBlank) }
 
     suspend fun indexSingleFile(fileId: String): String? {
+        if (!ocrExtractor.supportsImages) return null
         val entity = fileDao.byId(fileId) ?: return null
         if (entity.category != FileCategory.IMAGE) return null
         val path = entity.localPath ?: return null
@@ -37,9 +38,7 @@ class OcrIndexService(
         val existing = ocrTextDao.byFileId(fileId)
         if (existing != null) return existing.extractedText.takeIf { it.isNotBlank() }
 
-        val extracted = runCatching { ocrExtractor.extractText(path) }.getOrNull()
-            ?.trim()
-            .orEmpty()
+        val extracted = runCatching { ocrExtractor.extractText(path) }.getOrNull()?.trim() ?: return null
         ocrTextDao.upsert(
             OcrTextEntity(
                 fileId = fileId,
@@ -51,6 +50,7 @@ class OcrIndexService(
     }
 
     suspend fun indexPendingBatch(batchSize: Int = 25): Int = mutex.withLock {
+        if (!ocrExtractor.supportsImages) return@withLock 0
         val prefs = settingsRepository.preferences.first()
         if (!prefs.ocrIndexingEnabled) return@withLock 0
 
@@ -60,7 +60,7 @@ class OcrIndexService(
         for (file in pending) {
             val path = file.localPath ?: continue
             if (!File(path).exists()) continue
-            val text = runCatching { ocrExtractor.extractText(path) }.getOrNull()?.trim().orEmpty()
+            val text = runCatching { ocrExtractor.extractText(path) }.getOrNull()?.trim() ?: continue
             ocrTextDao.upsert(
                 OcrTextEntity(
                     fileId = file.id,
