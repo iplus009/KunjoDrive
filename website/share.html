@@ -1,0 +1,1308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Shared file · Kunjo Drive</title>
+<meta name="description" content="View and download a temporary shared file from Kunjo Drive.">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="assets/icon-64.png">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<style>
+  :root {
+    --bg: #f8f9fa;
+    --surface: #ffffff;
+    --surface-subtle: #f3f4f6;
+    --surface-stage: #f1f3f5;
+    --border: #e5e7eb;
+    --border-strong: #d1d5db;
+    --text: #111827;
+    --text-secondary: #4b5563;
+    --text-muted: #6b7280;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-active: #1e40af;
+    --accent-fg: #ffffff;
+    --accent-subtle: rgba(37, 99, 235, 0.08);
+    --danger-text: #b91c1c;
+    --danger-bg: #fef2f2;
+    --danger-border: #fecaca;
+    --warn-text: #92400e;
+    --warn-bg: #fffbeb;
+    --warn-border: #fde68a;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 12px;
+    --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115;
+      --surface: #161920;
+      --surface-subtle: #1c2029;
+      --surface-stage: #11141a;
+      --border: #262b36;
+      --border-strong: #343b49;
+      --text: #f3f4f6;
+      --text-secondary: #9ca3af;
+      --text-muted: #7b8494;
+      --accent: #60a5fa;
+      --accent-hover: #3b82f6;
+      --accent-active: #2563eb;
+      --accent-fg: #0b1120;
+      --accent-subtle: rgba(96, 165, 250, 0.12);
+      --danger-text: #fca5a5;
+      --danger-bg: rgba(185, 28, 28, 0.14);
+      --danger-border: rgba(248, 113, 113, 0.28);
+      --warn-text: #fcd34d;
+      --warn-bg: rgba(217, 119, 6, 0.14);
+      --warn-border: rgba(251, 191, 36, 0.28);
+    }
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+
+  a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+  }
+
+  a:focus-visible,
+  button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .page {
+    width: 100%;
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 20px 16px 40px;
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 2px;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--text);
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+  }
+
+  .brand:hover {
+    text-decoration: none;
+    color: var(--accent);
+  }
+
+  .brand img {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    display: block;
+    border: 1px solid var(--border);
+  }
+
+  .topbar-tag {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+
+  .file-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 20px 22px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .file-icon-box {
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+  }
+
+  .file-icon-box svg {
+    width: 20px;
+    height: 20px;
+    display: block;
+  }
+
+  .file-meta-col {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .file-name {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: var(--text);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    margin-top: 8px;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+
+  .meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+
+  .meta-sep {
+    color: var(--border-strong);
+    user-select: none;
+  }
+
+  .expiry-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .expiry-badge svg {
+    width: 13px;
+    height: 13px;
+    flex: 0 0 auto;
+    color: var(--text-muted);
+  }
+
+  .preview-section {
+    padding: 20px 22px;
+    background: var(--surface-stage);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .preview-image-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 140px;
+  }
+
+  .preview-image {
+    display: block;
+    max-width: 100%;
+    max-height: min(68vh, 560px);
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .preview-video-wrap {
+    display: flex;
+    justify-content: center;
+    background: #0b0d11;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .preview-video {
+    display: block;
+    width: 100%;
+    max-height: min(68vh, 560px);
+    background: #0b0d11;
+  }
+
+  .preview-audio-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .preview-audio-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .preview-audio-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .preview-audio-sub {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  .preview-audio {
+    width: 100%;
+    display: block;
+    height: 40px;
+  }
+
+  .preview-pdf-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .preview-pdf-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+
+  .preview-pdf-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 500;
+    font-size: 13px;
+    color: var(--accent);
+  }
+
+  .preview-pdf-frame {
+    width: 100%;
+    height: min(70vh, 620px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    display: block;
+  }
+
+  .preview-text-wrap {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+
+  .preview-text-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-subtle);
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .preview-pre {
+    margin: 0;
+    padding: 14px 16px;
+    max-height: min(64vh, 520px);
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 4;
+  }
+
+  .preview-info-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 28px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+  }
+
+  .preview-info-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+  }
+
+  .preview-info-icon svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .preview-ext-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    letter-spacing: 0.03em;
+  }
+
+  .preview-info-name {
+    font-size: 14.5px;
+    font-weight: 500;
+    color: var(--text);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .preview-info-note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-muted);
+    max-width: 44ch;
+  }
+
+  .loading-note {
+    padding: 36px 16px;
+    text-align: center;
+    font-size: 13.5px;
+    color: var(--text-muted);
+  }
+
+  .alert-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 12px;
+    padding: 11px 13px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    line-height: 1.45;
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    color: var(--warn-text);
+  }
+
+  .alert-banner svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+    margin-top: 2px;
+  }
+
+  .actions-section {
+    padding: 18px 22px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 42px;
+    padding: 0 18px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    white-space: nowrap;
+  }
+
+  .btn:hover {
+    text-decoration: none;
+  }
+
+  .btn svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    color: var(--accent-fg);
+    border: 1px solid var(--accent);
+  }
+
+  .btn-primary:hover {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  .btn-primary:active {
+    background: var(--accent-active);
+    border-color: var(--accent-active);
+  }
+
+  .btn-secondary {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+  }
+
+  .btn-secondary:hover {
+    background: var(--surface-subtle);
+    border-color: var(--border-strong);
+  }
+
+  .error-card {
+    padding: 40px 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 12px;
+  }
+
+  .error-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-border);
+    color: var(--danger-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .error-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .error-title {
+    margin: 2px 0 0;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--text);
+  }
+
+  .error-desc {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-secondary);
+    max-width: 44ch;
+  }
+
+  .error-actions {
+    margin-top: 8px;
+  }
+
+  .footer {
+    margin-top: auto;
+    padding: 8px 2px 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  .footer-link {
+    color: var(--text-secondary);
+    font-weight: 500;
+  }
+
+  .footer-link:hover {
+    color: var(--accent);
+  }
+
+  .hidden {
+    display: none !important;
+  }
+
+  @media (max-width: 540px) {
+    .page {
+      padding: 14px 12px 32px;
+    }
+
+    .file-header {
+      padding: 16px;
+      gap: 12px;
+    }
+
+    .file-name {
+      font-size: 16.5px;
+    }
+
+    .preview-section {
+      padding: 14px 16px;
+    }
+
+    .actions-section {
+      padding: 14px 16px;
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .btn {
+      width: 100%;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <a class="brand" href="./">
+        <img src="assets/icon-32.png" alt="" width="22" height="22">
+        <span>Kunjo Drive</span>
+      </a>
+      <span class="topbar-tag">Shared file</span>
+    </header>
+
+    <main id="app" class="card" aria-live="polite">
+      <noscript>
+        <div class="error-card">
+          <h1 class="error-title">JavaScript is required</h1>
+          <p class="error-desc">Enable JavaScript to decode and preview this shared file link.</p>
+          <div class="error-actions">
+            <a class="btn btn-secondary" href="./">Back to Kunjo Drive</a>
+          </div>
+        </div>
+      </noscript>
+    </main>
+
+    <footer class="footer">
+      <a class="footer-link" href="./">&larr; Kunjo Drive</a>
+      <span>Temporary links expire automatically after their set duration.</span>
+    </footer>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  var MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024; // 2 MB
+
+  var TEXT_MIMES = {
+    "application/json": true,
+    "application/ld+json": true,
+    "application/xml": true,
+    "application/javascript": true,
+    "application/x-javascript": true,
+    "application/yaml": true,
+    "application/x-yaml": true,
+    "application/toml": true,
+    "application/csv": true,
+    "application/sql": true
+  };
+
+  var EXT_MIME_HINTS = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    avif: "image/avif",
+    bmp: "image/bmp",
+    svg: "image/svg+xml",
+    mp4: "video/mp4",
+    m4v: "video/mp4",
+    webm: "video/webm",
+    mov: "video/quicktime",
+    ogv: "video/ogg",
+    mp3: "audio/mpeg",
+    m4a: "audio/mp4",
+    aac: "audio/aac",
+    wav: "audio/wav",
+    ogg: "audio/ogg",
+    opus: "audio/opus",
+    flac: "audio/flac",
+    pdf: "application/pdf",
+    txt: "text/plain",
+    md: "text/markdown",
+    markdown: "text/markdown",
+    json: "application/json",
+    csv: "text/csv",
+    tsv: "text/tab-separated-values",
+    xml: "application/xml",
+    log: "text/plain",
+    yml: "application/yaml",
+    yaml: "application/yaml",
+    ini: "text/plain",
+    conf: "text/plain",
+    html: "text/html",
+    css: "text/css",
+    js: "application/javascript",
+    ts: "text/plain",
+    kt: "text/plain",
+    java: "text/plain",
+    py: "text/plain",
+    sh: "text/plain"
+  };
+
+  var ICONS = {
+    file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/></svg>',
+    image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>',
+    video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>',
+    audio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+    pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>',
+    text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>',
+    archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M1 4h22v4H1z"/><path d="M10 12h4"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>',
+    app: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 12h6"/><path d="m12 9 3 3-3 3"/></svg>',
+    external: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><circle cx="12" cy="16.5" r="0.6" fill="currentColor" stroke="none"/></svg>'
+  };
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (typeof text === "string") node.textContent = text;
+    return node;
+  }
+
+  function svgIcon(name) {
+    var template = document.createElement("template");
+    template.innerHTML = ICONS[name] || ICONS.file;
+    return template.content.firstChild;
+  }
+
+  /**
+   * Decode RFC 4648 URL-safe Base64 (padding optional) as UTF-8.
+   * Returns null on any invalid character, length, or UTF-8 byte sequence.
+   */
+  function decodeBase64UrlUtf8(input) {
+    if (typeof input !== "string" || input.length === 0) return null;
+    if (!/^[A-Za-z0-9_-]+={0,2}$/.test(input)) return null;
+
+    var stripped = input.replace(/=+$/, "");
+    if (stripped.length === 0 || stripped.length % 4 === 1) return null;
+
+    var padLen = (4 - (stripped.length % 4)) % 4;
+    var base64 = stripped.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat(padLen);
+
+    try {
+      var binary = atob(base64);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * Strict security allowlist for direct file URLs.
+   * Accepts ONLY:
+   *  - https://files.catbox.moe/<path>
+   *  - https://litter.catbox.moe/<path>
+   */
+  function validateDirectUrl(rawUrl) {
+    if (typeof rawUrl !== "string" || rawUrl.length === 0) return null;
+    if (/[\u0000-\u0020\u007F\\]/.test(rawUrl)) return null;
+    if (/(?:^|\/)\.\.(?:\/|[?#]|$)/.test(rawUrl)) return null;
+
+    var parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch (_) {
+      return null;
+    }
+
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username !== "" || parsed.password !== "") return null;
+    if (parsed.port !== "") return null;
+
+    var host = parsed.host.toLowerCase();
+    var pathname = parsed.pathname;
+
+    if (host === "files.catbox.moe" || host === "litter.catbox.moe") {
+      if (pathname.length <= 1) return null;
+      return parsed.href;
+    }
+
+    return null;
+  }
+
+  function sanitizeFileName(rawName, fallbackUrl) {
+    var candidate = typeof rawName === "string" ? rawName : "";
+    candidate = candidate.replace(/[\u0000-\u001F\u007F]/g, "").replace(/[\\/]+/g, "_").trim();
+    if (!candidate && fallbackUrl) {
+      try {
+        var seg = decodeURIComponent(new URL(fallbackUrl).pathname.split("/").pop() || "");
+        candidate = seg.replace(/[\u0000-\u001F\u007F]/g, "").replace(/[\\/]+/g, "_").trim();
+      } catch (_) {
+        candidate = "";
+      }
+    }
+    if (!candidate || candidate === "." || candidate === "..") {
+      return "shared_file";
+    }
+    return candidate.slice(0, 255);
+  }
+
+  function sanitizeTextParam(raw, maxLen) {
+    if (typeof raw !== "string") return "";
+    return raw.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, maxLen || 120);
+  }
+
+  function parseSizeBytes(rawSize) {
+    if (typeof rawSize !== "string" || !/^\d+$/.test(rawSize.trim())) return null;
+    var num = Number(rawSize.trim());
+    if (!Number.isSafeInteger(num) || num < 0) return null;
+    return num;
+  }
+
+  function formatBytes(bytes) {
+    if (typeof bytes !== "number" || !isFinite(bytes) || bytes < 0) return "";
+    if (bytes < 1024) return bytes + " B";
+    var units = ["KB", "MB", "GB", "TB"];
+    var value = bytes;
+    var idx = -1;
+    while (value >= 1024 && idx < units.length - 1) {
+      value /= 1024;
+      idx++;
+    }
+    var digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+    return value.toFixed(digits).replace(/\.0+$/, "").replace(/(\.\d*[1-9])0+$/, "$1") + " " + units[idx];
+  }
+
+  function getFileExtension(fileName) {
+    var dot = fileName.lastIndexOf(".");
+    if (dot <= 0 || dot === fileName.length - 1) return "";
+    return fileName.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "");
+  }
+
+  function normalizeMime(rawMime) {
+    var clean = sanitizeTextParam(rawMime, 120);
+    if (!clean) return "";
+    return clean.split(";")[0].trim().toLowerCase();
+  }
+
+  function classifyFile(rawMime, fileName) {
+    var declared = normalizeMime(rawMime);
+    var ext = getFileExtension(fileName);
+    var effective = declared;
+    if (!effective || effective === "application/octet-stream") {
+      if (ext && EXT_MIME_HINTS[ext]) {
+        effective = EXT_MIME_HINTS[ext];
+      }
+    }
+
+    var category = "other";
+    if (effective.startsWith("image/")) {
+      category = "image";
+    } else if (effective.startsWith("video/")) {
+      category = "video";
+    } else if (effective.startsWith("audio/")) {
+      category = "audio";
+    } else if (effective === "application/pdf") {
+      category = "pdf";
+    } else if (effective.startsWith("text/") || TEXT_MIMES[effective]) {
+      category = "text";
+    }
+
+    var icon = category === "other" ? "file" : category;
+    if (category === "other" && (ext === "zip" || ext === "rar" || ext === "7z" || ext === "tar" || ext === "gz" || ext === "apk")) {
+      icon = "archive";
+    }
+
+    return {
+      category: category,
+      icon: icon,
+      displayMime: declared || effective || "application/octet-stream",
+      ext: ext
+    };
+  }
+
+  function formatExpiryText(rawExpiry) {
+    if (!rawExpiry) return "";
+    if (/expir/i.test(rawExpiry)) return rawExpiry;
+    return "Expires in " + rawExpiry;
+  }
+
+  function createAlertBanner(message) {
+    var banner = el("div", "alert-banner");
+    banner.setAttribute("role", "alert");
+    banner.appendChild(svgIcon("alert"));
+    banner.appendChild(el("span", "", message));
+    return banner;
+  }
+
+  function buildInfoCard(fileName, info, sizeBytes, noteText) {
+    var card = el("div", "preview-info-card");
+
+    var iconWrap = el("div", "preview-info-icon");
+    iconWrap.appendChild(svgIcon(info.icon));
+    card.appendChild(iconWrap);
+
+    if (info.ext) {
+      card.appendChild(el("span", "preview-ext-badge", info.ext.toUpperCase()));
+    }
+
+    card.appendChild(el("div", "preview-info-name", fileName));
+
+    var details = [];
+    if (sizeBytes !== null) details.push(formatBytes(sizeBytes));
+    if (info.displayMime) details.push(info.displayMime);
+    if (details.length > 0) {
+      var detailEl = el("div", "meta-item tabular", details.join(" · "));
+      detailEl.style.fontSize = "13px";
+      detailEl.style.color = "var(--text-secondary)";
+      card.appendChild(detailEl);
+    }
+
+    card.appendChild(el("p", "preview-info-note", noteText || "No in-browser preview is available for this file type. Use Download below to save it."));
+    return card;
+  }
+
+  async function readResponseTextWithLimit(response, maxBytes) {
+    var contentLength = response.headers.get("content-length");
+    if (contentLength !== null) {
+      var declaredLen = Number(contentLength);
+      if (isFinite(declaredLen) && declaredLen >= maxBytes) {
+        return { tooLarge: true };
+      }
+    }
+
+    if (response.body && typeof response.body.getReader === "function") {
+      var reader = response.body.getReader();
+      var chunks = [];
+      var total = 0;
+      while (true) {
+        var step = await reader.read();
+        if (step.done) break;
+        total += step.value.byteLength;
+        if (total >= maxBytes) {
+          try { await reader.cancel(); } catch (_) {}
+          return { tooLarge: true };
+        }
+        chunks.push(step.value);
+      }
+      var merged = new Uint8Array(total);
+      var offset = 0;
+      for (var i = 0; i < chunks.length; i++) {
+        merged.set(chunks[i], offset);
+        offset += chunks[i].byteLength;
+      }
+      return {
+        tooLarge: false,
+        bytes: total,
+        text: new TextDecoder("utf-8", { fatal: false }).decode(merged)
+      };
+    }
+
+    var text = await response.text();
+    var encodedLen = new TextEncoder().encode(text).byteLength;
+    if (encodedLen >= maxBytes) {
+      return { tooLarge: true };
+    }
+    return { tooLarge: false, bytes: encodedLen, text: text };
+  }
+
+  function renderErrorState(container, title, description) {
+    container.textContent = "";
+    var wrap = el("div", "error-card");
+
+    var iconWrap = el("div", "error-icon");
+    iconWrap.appendChild(svgIcon("alert"));
+    wrap.appendChild(iconWrap);
+
+    wrap.appendChild(el("h1", "error-title", title));
+    wrap.appendChild(el("p", "error-desc", description));
+
+    var actions = el("div", "error-actions");
+    var backBtn = el("a", "btn btn-secondary", "Back to Kunjo Drive");
+    backBtn.href = "./";
+    actions.appendChild(backBtn);
+    wrap.appendChild(actions);
+
+    container.appendChild(wrap);
+  }
+
+  function renderFileView(container, payload) {
+    container.textContent = "";
+    document.title = payload.fileName + " · Kunjo Drive";
+
+    var info = classifyFile(payload.mimeType, payload.fileName);
+
+    // 1. File metadata header
+    var header = el("section", "file-header");
+    var iconBox = el("div", "file-icon-box");
+    iconBox.appendChild(svgIcon(info.icon));
+    header.appendChild(iconBox);
+
+    var metaCol = el("div", "file-meta-col");
+    var titleEl = el("h1", "file-name", payload.fileName);
+    titleEl.title = payload.fileName;
+    metaCol.appendChild(titleEl);
+
+    var metaRow = el("div", "meta-row");
+    var hasMetaBefore = false;
+
+    if (payload.sizeBytes !== null) {
+      metaRow.appendChild(el("span", "meta-item tabular", formatBytes(payload.sizeBytes)));
+      hasMetaBefore = true;
+    }
+
+    if (info.displayMime) {
+      if (hasMetaBefore) metaRow.appendChild(el("span", "meta-sep", "·"));
+      metaRow.appendChild(el("span", "meta-item mono", info.displayMime));
+      hasMetaBefore = true;
+    }
+
+    if (payload.expiryLabel) {
+      var badge = el("span", "expiry-badge");
+      badge.appendChild(svgIcon("clock"));
+      badge.appendChild(el("span", "", formatExpiryText(payload.expiryLabel)));
+      metaRow.appendChild(badge);
+    }
+
+    metaCol.appendChild(metaRow);
+    header.appendChild(metaCol);
+    container.appendChild(header);
+
+    // 2. Preview / browse stage
+    var previewSection = el("section", "preview-section");
+    var alertSlot = el("div");
+
+    function showLoadFailure(message) {
+      alertSlot.textContent = "";
+      alertSlot.appendChild(createAlertBanner(message || "This file could not be loaded. The temporary link may have expired or been removed."));
+    }
+
+    if (info.category === "image") {
+      var imgWrap = el("div", "preview-image-wrap");
+      var loading = el("div", "loading-note", "Loading image preview…");
+      var img = el("img", "preview-image hidden");
+      img.alt = payload.fileName;
+      img.decoding = "async";
+      img.referrerPolicy = "no-referrer";
+
+      img.addEventListener("load", function () {
+        loading.remove();
+        img.classList.remove("hidden");
+      });
+
+      img.addEventListener("error", function () {
+        loading.remove();
+        img.remove();
+        imgWrap.appendChild(buildInfoCard(
+          payload.fileName,
+          info,
+          payload.sizeBytes,
+          "Image preview could not be loaded."
+        ));
+        showLoadFailure("This image failed to load. The link may have expired or the file is no longer available.");
+      });
+
+      img.src = payload.directUrl;
+      imgWrap.appendChild(loading);
+      imgWrap.appendChild(img);
+      previewSection.appendChild(imgWrap);
+    } else if (info.category === "video") {
+      var videoWrap = el("div", "preview-video-wrap");
+      var video = el("video", "preview-video");
+      video.controls = true;
+      video.playsInline = true;
+      video.setAttribute("playsinline", "");
+      video.preload = "metadata";
+      video.src = payload.directUrl;
+
+      video.addEventListener("error", function () {
+        showLoadFailure("Video playback failed. The link may have expired, or your browser may not support this video format — try Download below.");
+      });
+
+      videoWrap.appendChild(video);
+      previewSection.appendChild(videoWrap);
+    } else if (info.category === "audio") {
+      var audioCard = el("div", "preview-audio-card");
+      var audioTop = el("div", "preview-audio-top");
+      var audioIcon = el("div", "file-icon-box");
+      audioIcon.appendChild(svgIcon("audio"));
+      audioTop.appendChild(audioIcon);
+
+      var audioText = el("div", "file-meta-col");
+      audioText.appendChild(el("div", "preview-audio-title", payload.fileName));
+      audioText.appendChild(el("div", "preview-audio-sub", info.displayMime));
+      audioTop.appendChild(audioText);
+      audioCard.appendChild(audioTop);
+
+      var audio = el("audio", "preview-audio");
+      audio.controls = true;
+      audio.preload = "metadata";
+      audio.src = payload.directUrl;
+
+      audio.addEventListener("error", function () {
+        showLoadFailure("Audio playback failed. The link may have expired, or your browser may not support this audio format.");
+      });
+
+      audioCard.appendChild(audio);
+      previewSection.appendChild(audioCard);
+    } else if (info.category === "pdf") {
+      var pdfWrap = el("div", "preview-pdf-wrap");
+      var pdfBar = el("div", "preview-pdf-bar");
+      pdfBar.appendChild(el("span", "", "PDF document preview"));
+
+      var openPdf = el("a", "preview-pdf-open");
+      openPdf.href = payload.directUrl;
+      openPdf.target = "_blank";
+      openPdf.rel = "noopener noreferrer";
+      openPdf.appendChild(el("span", "", "Open PDF"));
+      openPdf.appendChild(svgIcon("external"));
+      pdfBar.appendChild(openPdf);
+
+      var iframe = el("iframe", "preview-pdf-frame");
+      iframe.title = "PDF preview: " + payload.fileName;
+      iframe.loading = "lazy";
+      iframe.referrerPolicy = "no-referrer";
+      iframe.src = payload.directUrl;
+
+      iframe.addEventListener("error", function () {
+        showLoadFailure("PDF preview could not be embedded. Try Open PDF or Download — the link may also have expired.");
+      });
+
+      pdfWrap.appendChild(pdfBar);
+      pdfWrap.appendChild(iframe);
+      previewSection.appendChild(pdfWrap);
+    } else if (info.category === "text") {
+      if (payload.sizeBytes !== null && payload.sizeBytes >= MAX_TEXT_PREVIEW_BYTES) {
+        previewSection.appendChild(buildInfoCard(
+          payload.fileName,
+          info,
+          payload.sizeBytes,
+          "Inline text preview is limited to files under 2 MB. Use Download below to open the full file."
+        ));
+      } else {
+        var textSlot = el("div");
+        textSlot.appendChild(el("div", "loading-note", "Loading text preview…"));
+        previewSection.appendChild(textSlot);
+
+        fetch(payload.directUrl, {
+          mode: "cors",
+          credentials: "omit",
+          referrerPolicy: "no-referrer"
+        }).then(function (response) {
+          if (!response.ok) {
+            if (response.status === 404 || response.status === 410) {
+              textSlot.textContent = "";
+              textSlot.appendChild(buildInfoCard(
+                payload.fileName,
+                info,
+                payload.sizeBytes,
+                "This file is no longer available on the host."
+              ));
+              showLoadFailure("Could not load file (HTTP " + response.status + "). The temporary link may have expired.");
+              return null;
+            }
+            throw new Error("HTTP " + response.status);
+          }
+          return readResponseTextWithLimit(response, MAX_TEXT_PREVIEW_BYTES);
+        }).then(function (result) {
+          if (!result) return;
+          textSlot.textContent = "";
+          if (result.tooLarge) {
+            textSlot.appendChild(buildInfoCard(
+              payload.fileName,
+              info,
+              payload.sizeBytes,
+              "Inline text preview is limited to files under 2 MB. Use Download below to open the full file."
+            ));
+            return;
+          }
+
+          var wrap = el("div", "preview-text-wrap");
+          var bar = el("div", "preview-text-bar");
+          var lineCount = result.text.length === 0 ? 0 : result.text.split(/\r\n|\r|\n/).length;
+          bar.appendChild(el("span", "", info.displayMime));
+          bar.appendChild(el("span", "tabular", lineCount + (lineCount === 1 ? " line" : " lines") + " · " + formatBytes(result.bytes)));
+          wrap.appendChild(bar);
+
+          var pre = el("pre", "preview-pre", result.text);
+          wrap.appendChild(pre);
+          textSlot.appendChild(wrap);
+        }).catch(function () {
+          textSlot.textContent = "";
+          textSlot.appendChild(buildInfoCard(
+            payload.fileName,
+            info,
+            payload.sizeBytes,
+            "Inline preview isn't available because the file host blocked cross-origin reading. Use Download below to open the file."
+          ));
+        });
+      }
+    } else {
+      previewSection.appendChild(buildInfoCard(payload.fileName, info, payload.sizeBytes));
+    }
+
+    previewSection.appendChild(alertSlot);
+    container.appendChild(previewSection);
+
+    // 3. Primary & secondary actions
+    var actions = el("section", "actions-section");
+
+    var downloadBtn = el("a", "btn btn-primary");
+    downloadBtn.href = payload.directUrl;
+    downloadBtn.download = payload.fileName;
+    downloadBtn.target = "_blank";
+    downloadBtn.rel = "noopener noreferrer";
+    downloadBtn.appendChild(svgIcon("download"));
+    downloadBtn.appendChild(el("span", "", "Download"));
+    actions.appendChild(downloadBtn);
+
+    var appBtn = el("a", "btn btn-secondary");
+    appBtn.href = "kunjodrive://share" + window.location.search;
+    appBtn.appendChild(svgIcon("app"));
+    appBtn.appendChild(el("span", "", "Download in Kunjo Drive"));
+    actions.appendChild(appBtn);
+
+    container.appendChild(actions);
+  }
+
+  function main() {
+    var app = document.getElementById("app");
+    if (!app) return;
+
+    var params = new URLSearchParams(window.location.search);
+    var encodedUrl = params.get("u");
+
+    if (!encodedUrl) {
+      renderErrorState(
+        app,
+        "Invalid or unsupported share link",
+        "This link is missing file information. Ask the sender for a fresh Kunjo Drive share link."
+      );
+      return;
+    }
+
+    var decodedUrl = decodeBase64UrlUtf8(encodedUrl);
+    var directUrl = decodedUrl ? validateDirectUrl(decodedUrl) : null;
+
+    if (!directUrl) {
+      renderErrorState(
+        app,
+        "Invalid or unsupported share link",
+        "This link is malformed or points to an unsupported host and has been blocked for your safety."
+      );
+      return;
+    }
+
+    var payload = {
+      directUrl: directUrl,
+      fileName: sanitizeFileName(params.get("n"), directUrl),
+      mimeType: sanitizeTextParam(params.get("m"), 120),
+      sizeBytes: parseSizeBytes(params.get("s")),
+      expiryLabel: sanitizeTextParam(params.get("e"), 64)
+    };
+
+    renderFileView(app, payload);
+  }
+
+  main();
+})();
+</script>
+</body>
+</html>
