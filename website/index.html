@@ -31,7 +31,6 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="styles.css">
-<link rel="preload" href="data/releases.json" as="fetch" type="application/json" crossorigin>
 <script>document.documentElement.classList.add("js")</script>
 <script src="app.js" defer></script>
 <script type="application/ld+json">
@@ -43,18 +42,12 @@
   "applicationCategory": "UtilitiesApplication",
   "applicationSubCategory": "Cloud storage",
   "operatingSystem": "Android 8.0+, Windows 10+, Linux x86_64, macOS (Apple Silicon)",
-  "softwareVersion": "1.2.2",
+  "softwareVersion": "1.3.1",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "url": "https://iplus009.github.io/KunjoDrive/",
   "downloadUrl": "https://github.com/iplus009/KunjoDrive/releases/latest",
   "installUrl": "https://github.com/iplus009/KunjoDrive/releases/latest",
   "image": "https://iplus009.github.io/KunjoDrive/assets/icon-192.png",
-  "screenshot": [
-    "https://iplus009.github.io/KunjoDrive/assets/screens/1-900.webp",
-    "https://iplus009.github.io/KunjoDrive/assets/screens/2-900.webp",
-    "https://iplus009.github.io/KunjoDrive/assets/screens/3-900.webp",
-    "https://iplus009.github.io/KunjoDrive/assets/screens/4-900.webp"
-  ],
   "featureList": [
     "Automatic photo and folder backup",
     "No file size limit",
@@ -101,7 +94,7 @@
         <span class="chip__dot" aria-hidden="true"></span>
         <span data-bind="version">Latest</span>
       </a>
-      <a class="bar__link" href="https://github.com/iplus009/KunjoDrive">
+      <a class="bar__link" href="https://github.com/iplus009/KunjoDrive" aria-label="Source code on GitHub">
         <svg class="icon" aria-hidden="true"><use href="#i-github"/></svg>
         <span class="bar__link-label">Source</span>
       </a>
@@ -169,39 +162,6 @@
         </li>
       </ol>
     </figure>
-  </section>
-
-  <section class="screens" id="app" aria-labelledby="screens-title">
-    <div class="wrap screens__head">
-      <h2 class="section-title" id="screens-title">Four tabs, one drive.</h2>
-      <p class="section-lede">Home, Files, Gallery and Settings. The phone and desktop apps share one interface, so nothing moves when you switch.</p>
-    </div>
-    <ul class="screens__strip wrap" tabindex="0" aria-label="App screenshots">
-      <li class="screens__item">
-        <figure>
-          <img src="assets/screens/1-480.webp" srcset="assets/screens/1-480.webp 480w, assets/screens/1-900.webp 900w" sizes="(min-width: 64rem) 22vw, 68vw" width="900" height="1600" loading="lazy" decoding="async" alt="Home tab showing backup status, recent files and storage split by type">
-          <figcaption>Home</figcaption>
-        </figure>
-      </li>
-      <li class="screens__item">
-        <figure>
-          <img src="assets/screens/2-480.webp" srcset="assets/screens/2-480.webp 480w, assets/screens/2-900.webp 900w" sizes="(min-width: 64rem) 22vw, 68vw" width="900" height="1600" loading="lazy" decoding="async" alt="Files tab with folders above a grid of image files">
-          <figcaption>Files</figcaption>
-        </figure>
-      </li>
-      <li class="screens__item">
-        <figure>
-          <img src="assets/screens/3-480.webp" srcset="assets/screens/3-480.webp 480w, assets/screens/3-900.webp 900w" sizes="(min-width: 64rem) 22vw, 68vw" width="900" height="1600" loading="lazy" decoding="async" alt="Gallery tab with a grid of photos grouped by day">
-          <figcaption>Gallery</figcaption>
-        </figure>
-      </li>
-      <li class="screens__item">
-        <figure>
-          <img src="assets/screens/4-480.webp" srcset="assets/screens/4-480.webp 480w, assets/screens/4-900.webp 900w" sizes="(min-width: 64rem) 22vw, 68vw" width="900" height="1600" loading="lazy" decoding="async" alt="Settings tab listing account, backup, storage, security, appearance and playback options">
-          <figcaption>Settings</figcaption>
-        </figure>
-      </li>
-    </ul>
   </section>
 
   <section class="features" id="features" aria-labelledby="features-title">
@@ -317,7 +277,7 @@
           <p class="featured__hint">The arm64 build fits almost every phone from the last several years. Automatic photo backup and the share sheet are Android only.</p>
           <p class="featured__count" data-needs-data><span data-slot="count"></span> downloads on Android</p>
         </div>
-        <div class="featured__side">
+        <div class="featured__side" hidden>
           <h4 class="featured__side-title">Other Android builds</h4>
           <ul class="variants__list" data-slot="variants"></ul>
         </div>
@@ -343,7 +303,7 @@
               </a>
             </div>
             <div class="build__notes" id="notes-windows" hidden>
-              <div class="build__notes-inner"><p>Installs for your user with no admin prompt and uninstalls from Windows Settings. Your session in %APPDATA%\Kunjo Drive survives reinstalls.</p></div>
+              <div class="build__notes-inner"><p>Installs for your user with no admin prompt and uninstalls from Windows Settings. Your session in %APPDATA%\NovoDrive survives reinstalls.</p></div>
             </div>
           </li>
           <li class="build" data-platform="macos">
@@ -365,7 +325,7 @@
             <div class="build__notes" id="notes-macos" hidden>
               <div class="build__notes-inner"><p>Open the disk image and drag Kunjo Drive to Applications. The app is not signed with an Apple Developer ID, so clear the quarantine flag once and it opens normally from then on.</p>
                 <div class="cmd">
-                  <code>xattr -dr com.apple.quarantine /Applications/Kunjo Drive.app</code>
+                  <code>xattr -dr com.apple.quarantine "/Applications/KunjoDrive.app"</code>
                   <button class="cmd__copy" type="button" data-copy aria-label="Copy quarantine command">
                     <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-copy-label>Copy</span>
                   </button>
@@ -393,18 +353,20 @@
               <div class="build__notes-inner">
                 <div data-slot="appimage-note"><p>Most distros from 2022 or later. Nothing else to install.</p>
                   <div class="cmd">
-                    <code data-slot="command">chmod +x Kunjo Drive-&lt;version&gt;-x86_64.AppImage &amp;&amp; ./Kunjo Drive-&lt;version&gt;-x86_64.AppImage</code>
+                    <code data-slot="command">chmod +x KunjoDrive-&lt;version&gt;-x86_64.AppImage &amp;&amp; ./KunjoDrive-&lt;version&gt;-x86_64.AppImage</code>
                     <button class="cmd__copy" type="button" data-copy aria-label="Copy run command">
                       <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-copy-label>Copy</span>
                     </button>
                   </div>
                 </div>
-                <p>Or the .deb on Ubuntu 24.04, Debian 13 or newer:</p>
-                <div class="cmd">
-                  <code data-slot="deb-command">sudo apt install ./kunjodrive_&lt;version&gt;_amd64.deb</code>
-                  <button class="cmd__copy" type="button" data-copy aria-label="Copy install command">
-                    <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-copy-label>Copy</span>
-                  </button>
+                <div data-slot="deb-note">
+                  <p>Or <a href="https://github.com/iplus009/KunjoDrive/releases/latest" data-slot="deb-link">download the .deb</a> <span class="build__size" data-slot="deb-size"></span> on Ubuntu 24.04, Debian 13 or newer:</p>
+                  <div class="cmd">
+                    <code data-slot="deb-command">sudo apt install ./kunjodrive_&lt;version&gt;_amd64.deb</code>
+                    <button class="cmd__copy" type="button" data-copy aria-label="Copy install command">
+                      <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-copy-label>Copy</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -419,7 +381,7 @@
         </div>
       </details>
 
-      <p class="download__foot">Changelogs and every past build live on the <a href="https://github.com/iplus009/KunjoDrive/releases">releases page</a>. Prefer to build it yourself? The <a href="https://github.com/iplus009/KunjoDrive#getting-started">README</a> has the steps.</p>
+      <p class="download__foot">Changelogs and every past build live on the <a href="https://github.com/iplus009/KunjoDrive/releases">releases page</a>. Prefer to build it yourself? The <a href="https://github.com/iplus009/KunjoDrive#overview">README</a> has the steps.</p>
     </div>
   </section>
 

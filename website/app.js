@@ -14,7 +14,7 @@
   const duration = (ms) => (reducedMotion.matches ? Math.min(ms, 150) : ms);
 
   const PLATFORMS = {
-    android: { label: "Android", pick: /-(arm64-v8a|universal)-release\.apk$/i, fallback: /\.apk$/i, family: /\.apk$/i },
+    android: { label: "Android", pick: /-arm64-v8a-release\.apk$/i, fallback: /\.apk$/i, family: /\.apk$/i },
     windows: { label: "Windows", pick: /\.msi$/i, family: /\.msi$/i },
     linux: { label: "Linux", pick: /-x86_64\.AppImage$/i, fallback: /_amd64\.deb$/i, family: /\.(AppImage|deb)$/i },
     macos: { label: "macOS", pick: /\.dmg$/i, family: /\.dmg$/i },
@@ -208,11 +208,13 @@
 
   const showMissing = (item, link) => {
     item.classList.add("is-missing");
-    link.href = `${RELEASES_PAGE}/latest`;
+    link.removeAttribute("href");
     link.setAttribute("aria-disabled", "true");
     setText('[data-slot="file"]', MISSING_TEXT, item);
     setText('[data-slot="size"]', "", item);
     item.querySelectorAll('[data-needs-data]').forEach(collapse);
+    const side = item.querySelector(".featured__side");
+    if (side) collapse(side);
   };
 
   const clearMissing = (item, link) => {
@@ -253,25 +255,27 @@
     else expand(container);
   };
 
-  const renderVariants = (list, release) => {
+  const renderVariants = (list, release, primaryAsset, usedUrls) => {
     const entries = ANDROID_VARIANTS
       .map((variant) => ({ label: variant.abi, hint: variant.hint, asset: release.assets.find((a) => variant.match.test(a.name)) }))
-      .filter((entry) => entry.asset);
+      .filter((entry) => entry.asset && (!primaryAsset || entry.asset.name !== primaryAsset.name));
+    if (usedUrls) {
+      entries.forEach((entry) => usedUrls.add(entry.asset.url));
+    }
     fillList(list, entries, list.closest(".featured__side"));
   };
 
-  const renderOthers = (latest) => {
+  const renderOthers = (latest, usedUrls) => {
     const container = document.querySelector("[data-others]");
     const list = container && container.querySelector('[data-slot="others"]');
     if (!list) return;
-    const known = Object.values(PLATFORMS).map((spec) => spec.family);
     const entries = latest.assets
-      .filter((asset) => !known.some((pattern) => pattern.test(asset.name)))
+      .filter((asset) => !usedUrls.has(asset.url))
       .map((asset) => ({ label: asset.name, asset }));
     fillList(list, entries, container);
   };
 
-  const renderPlatform = (item, key, releases, latest) => {
+  const renderPlatform = (item, key, releases, latest, usedUrls) => {
     const spec = PLATFORMS[key];
     const found = newestAsset(releases, spec.pick) || (spec.fallback && newestAsset(releases, spec.fallback));
     const link = item.querySelector('[data-slot="link"]');
@@ -283,6 +287,7 @@
 
     clearMissing(item, link);
     link.href = found.asset.url;
+    if (usedUrls) usedUrls.add(found.asset.url);
 
     const olderNote = latest && found.release.tag !== latest.tag ? ` · from ${found.release.tag}` : "";
     setText('[data-slot="file"]', found.asset.name, item);
@@ -295,12 +300,28 @@
     if (command && isAppImage) swapText(command, `chmod +x ${name} && ./${name}`);
     const appImageNote = item.querySelector('[data-slot="appimage-note"]');
     if (appImageNote) appImageNote.hidden = !isAppImage;
+    const debNote = item.querySelector('[data-slot="deb-note"]');
     const debCommand = item.querySelector('[data-slot="deb-command"]');
-    const deb = debCommand && newestAsset(releases, /_amd64\.deb$/i);
-    if (deb) swapText(debCommand, `sudo apt install ./${deb.asset.name}`);
+    const debLink = item.querySelector('[data-slot="deb-link"]');
+    const debSize = item.querySelector('[data-slot="deb-size"]');
+    const deb = (debCommand || debLink) && newestAsset(releases, /_amd64\.deb$/i);
+    if (deb) {
+      if (debNote) debNote.hidden = false;
+      if (debCommand) swapText(debCommand, `sudo apt install ./${deb.asset.name}`);
+      if (debLink) {
+        debLink.href = deb.asset.url;
+        swapText(debLink, `download ${deb.asset.name}`);
+      }
+      if (debSize) {
+        const debOlderNote = latest && deb.release.tag !== latest.tag ? ` · from ${deb.release.tag}` : "";
+        swapText(debSize, `(${formatSize(deb.asset.size)}${debOlderNote})`);
+      }
+    } else if (debNote) {
+      debNote.hidden = true;
+    }
 
     const list = item.querySelector('[data-slot="variants"]');
-    if (list) renderVariants(list, found.release);
+    if (list) renderVariants(list, found.release, found.asset, usedUrls);
     return found;
   };
 
@@ -348,12 +369,13 @@
     document.querySelectorAll("[data-release-link]").forEach((node) => { node.href = latest.url; });
 
     const found = {};
+    const usedUrls = new Set();
     document.querySelectorAll("[data-platform]").forEach((item) => {
       const key = item.dataset.platform;
-      if (PLATFORMS[key]) found[key] = renderPlatform(item, key, releases, latest);
+      if (PLATFORMS[key]) found[key] = renderPlatform(item, key, releases, latest, usedUrls);
     });
     renderHero(found);
-    renderOthers(latest);
+    renderOthers(latest, usedUrls);
 
     root.classList.add("has-data");
     return true;
